@@ -1,0 +1,532 @@
+"""The primitive registry: one row per operation, three semantics per row.
+
+Each :class:`OpDef` gives an operation's
+
+* **shape rule** -- used to type the IR,
+* **NumPy implementation** -- the reference interpreter, differentially tested
+  against JAX (:mod:`noether.validate`),
+* **Lean rendering** -- the term emitted into the proof obligation.
+
+Keeping all three adjacent is deliberate: this table *is* Noether's trusted
+computing base.  If a row is wrong, Noether proves a true theorem about the
+wrong program.  Nothing else in the library gets to define semantics.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from ..errors import ShapeError, UnsupportedPrimitive
+from .core import BOOL, REAL, Type
+from .shapes import Dim, dim_add, dim_sub
+
+ShapeRule = Callable[[Sequence[Type], Mapping[str, Any]], Type]
+Impl = Callable[..., Any]
+LeanRule = Callable[[Sequence[str], Mapping[str, Any]], str]
+
+
+@dataclass(frozen=True)
+class Guard:
+    """A side condition that makes an operation total.
+
+    Lean's ``ℝ`` is total (``x / 0 = 0``, ``Real.sqrt (-1) = 0``), which does
+    not model JAX.  Rather than silently adopting Lean's junk values we surface
+    the condition; :mod:`noether.lean.theorem` turns it into a hypothesis on the
+    generated theorem and records it in the trust ledger.
+    """
+
+    kind: str  # "nonzero" | "nonneg" | "pos"
+    argno: int
+
+    def lean_pred(self, term: str, rank: int) -> str:
+        pred = {"nonzero": "≠ 0", "nonneg": "≥ 0", "pos": "> 0"}[self.kind]
+        if rank == 0:
+            return f"{term} {pred}"
+        return f"∀ i, {term} i {pred}"
+
+    def describe(self, opname: str) -> str:
+        what = {
+            "nonzero": "denominator is nonzero",
+            "nonneg": "argument is non-negative",
+            "pos": "argument is positive",
+        }[self.kind]
+        return f"{opname}: {what}"
+
+
+@dataclass(frozen=True)
+class OpDef:
+    name: str
+    kind: str  # "elementwise" | "reduce" | "structural" | "logical" | "contract"
+    shape_rule: ShapeRule
+    impl: Impl
+    lean: LeanRule
+    guards: tuple[Guard, ...] = ()
+    note: str = ""
+
+
+_REGISTRY: dict[str, OpDef] = {}
+
+
+def register(op: OpDef) -> OpDef:
+    if op.name in _REGISTRY:
+        raise ValueError(f"operation {op.name!r} already registered")
+    _REGISTRY[op.name] = op
+    return op
+
+
+def lookup(name: str) -> OpDef:
+    try:
+        return _REGISTRY[name]
+    except KeyError:
+        raise UnsupportedPrimitive(name) from None
+
+
+def is_registered(name: str) -> bool:
+    return name in _REGISTRY
+
+
+def all_ops() -> dict[str, OpDef]:
+    return dict(_REGISTRY)
+
+
+# --------------------------------------------------------------------------
+# Shape rules
+# --------------------------------------------------------------------------
+
+
+def _same_shape(tys: Sequence[Type], params) -> Type:
+    shapes = {t.shape for t in tys}
+    if len(shapes) != 1:
+        raise ShapeError(
+            f"elementwise operation needs matching shapes, got {[str(t) for t in tys]}"
+        )
+    return Type(REAL, tys[0].shape)
+
+
+def _same_shape_bool(tys: Sequence[Type], params) -> Type:
+    return Type(BOOL, _same_shape(tys, params).shape)
+
+
+def _unary(tys, params) -> Type:
+    return Type(tys[0].dtype, tys[0].shape)
+
+
+def _to_scalar(tys, params) -> Type:
+    return Type(tys[0].dtype, ())
+
+
+def _same_as_first(tys, params) -> Type:
+    return tys[0]
+
+
+# --------------------------------------------------------------------------
+# Elementwise
+# --------------------------------------------------------------------------
+
+
+def _elementwise_binary(
+    name: str,
+    np_fn: Impl,
+    lean_infix: str | None = None,
+    lean_fn: str | None = None,
+    guards=(),
+) -> OpDef:
+    if lean_infix is not None:
+
+        def lean(args, params, _op=lean_infix):
+            return f"({args[0]} {_op} {args[1]})"
+    else:
+
+        def lean(args, params, _fn=lean_fn):
+            return f"(Tensor.map₂ {_fn} {args[0]} {args[1]})"
+
+    return register(OpDef(name, "elementwise", _same_shape, np_fn, lean, tuple(guards)))
+
+
+def _elementwise_unary(name: str, np_fn: Impl, lean_body: str) -> OpDef:
+    """``lean_body`` is a Lean function ``ℝ → ℝ`` applied pointwise."""
+
+    def lean(args, params, _b=lean_body):
+        return f"(Tensor.map {_b} {args[0]})"
+
+    return register(OpDef(name, "elementwise", _unary, np_fn, lean))
+
+
+_elementwise_binary("add", np.add, "+")
+_elementwise_binary("sub", np.subtract, "-")
+_elementwise_binary("mul", np.multiply, "*")
+_elementwise_binary("div", np.divide, "/", guards=[Guard("nonzero", 1)])
+_elementwise_binary("max", np.maximum, lean_fn="max")
+_elementwise_binary("min", np.minimum, lean_fn="min")
+_elementwise_binary("pow", np.power, lean_fn="(· ^ ·)")
+
+_elementwise_unary("neg", np.negative, "(fun x => -x)")
+_elementwise_unary("abs", np.abs, "abs")
+_elementwise_unary("exp", np.exp, "Real.exp")
+_elementwise_unary("log", np.log, "Real.log")
+_elementwise_unary("sqrt", np.sqrt, "Real.sqrt")
+_elementwise_unary("sin", np.sin, "Real.sin")
+_elementwise_unary("cos", np.cos, "Real.cos")
+_elementwise_unary("tanh", np.tanh, "Real.tanh")
+_elementwise_unary("sign", np.sign, "SignType.sign")
+
+# ``log``/``sqrt`` are total in Lean with junk values off-domain; record the
+# domain condition so the ledger can report it.
+_REGISTRY["log"] = OpDef(
+    "log",
+    "elementwise",
+    _unary,
+    np.log,
+    _REGISTRY["log"].lean,
+    (Guard("pos", 0),),
+)
+_REGISTRY["sqrt"] = OpDef(
+    "sqrt",
+    "elementwise",
+    _unary,
+    np.sqrt,
+    _REGISTRY["sqrt"].lean,
+    (Guard("nonneg", 0),),
+)
+
+
+def _integer_pow_impl(x, *, y):
+    return np.power(x, y)
+
+
+def _integer_pow_lean(args, params) -> str:
+    # `ring` and `positivity` handle ℕ exponents far better than ℤ ones, and a
+    # non-negative literal exponent is overwhelmingly the common case.
+    y = int(params["y"])
+    exp = f"({y} : ℕ)" if y >= 0 else f"({y} : ℤ)"
+    return f"(Tensor.map (fun x => x ^ {exp}) {args[0]})"
+
+
+register(
+    OpDef(
+        "integer_pow",
+        "elementwise",
+        _unary,
+        _integer_pow_impl,
+        _integer_pow_lean,
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Comparison and selection
+# --------------------------------------------------------------------------
+
+for _cmp, _np, _lean in [
+    ("lt", np.less, "<"),
+    ("le", np.less_equal, "≤"),
+    ("gt", np.greater, ">"),
+    ("ge", np.greater_equal, "≥"),
+    ("eq", np.equal, "="),
+]:
+    register(
+        OpDef(
+            _cmp,
+            "logical",
+            _same_shape_bool,
+            _np,
+            (
+                lambda op: (
+                    lambda args, params: f"(Tensor.cmp₂ (· {op} ·) {args[0]} {args[1]})"
+                )
+            )(_lean),
+        )
+    )
+
+
+def _select_impl(pred, on_false, on_true):
+    return np.where(pred, on_true, on_false)
+
+
+def _select_shape(tys, params) -> Type:
+    return Type(REAL, tys[1].shape)
+
+
+register(
+    OpDef(
+        "select",
+        "logical",
+        _select_shape,
+        _select_impl,
+        lambda args, params: f"(Tensor.select {args[0]} {args[2]} {args[1]})",
+        note="JAX's select_n orders branches false-first; Lean's Tensor.select is "
+        "true-first, so the emitter swaps them.",
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Structural
+# --------------------------------------------------------------------------
+
+
+def _replicate_shape(tys, params) -> Type:
+    return Type(tys[0].dtype, tuple(params["shape"]))
+
+
+def _replicate_impl(x, *, shape):
+    return np.broadcast_to(np.asarray(x), shape).copy()
+
+
+register(
+    OpDef(
+        "replicate",
+        "structural",
+        _replicate_shape,
+        _replicate_impl,
+        lambda args, params: f"(Tensor.replicate {args[0]})",
+        note="broadcast of a scalar to a full shape; the shape is recovered from "
+        "the Lean expected type",
+    )
+)
+
+
+def _roll_shape(tys, params) -> Type:
+    return tys[0]
+
+
+def _roll_impl(x, *, shift, axis=0):
+    # `axis` is always 0 today -- Tensor.roll is rank-1 -- but the parameter is
+    # carried so that a lowering which recovers a roll on another axis fails
+    # loudly at the shape rule rather than being silently applied to axis 0.
+    return np.roll(x, shift, axis=axis)
+
+
+register(
+    OpDef(
+        "roll",
+        "structural",
+        _roll_shape,
+        _roll_impl,
+        lambda args, params: f"(Tensor.roll {args[0]} ({params['shift']} : ℤ))",
+        note="cyclic shift; Tensor.sum_roll is what makes flux telescoping provable",
+    )
+)
+
+
+def _transpose_shape(tys, params) -> Type:
+    perm = params["permutation"]
+    sh = tys[0].shape
+    return Type(tys[0].dtype, tuple(sh[p] for p in perm))
+
+
+register(
+    OpDef(
+        "transpose",
+        "structural",
+        _transpose_shape,
+        lambda x, *, permutation: np.transpose(x, permutation),
+        lambda args, params: f"(Tensor.transpose {args[0]})",
+    )
+)
+
+
+def _concat_shape(tys, params) -> Type:
+    dim = params["dimension"]
+    if any(t.rank != 1 for t in tys) or dim != 0:
+        raise ShapeError("concatenate is supported for rank-1 arrays only")
+    total: Dim = tys[0].shape[0]
+    for t in tys[1:]:
+        total = dim_add(total, t.shape[0])
+    return Type(tys[0].dtype, (total,))
+
+
+register(
+    OpDef(
+        "concatenate",
+        "structural",
+        _concat_shape,
+        lambda *xs, dimension: np.concatenate(xs, axis=dimension),
+        lambda args, params: "(" + " ++ᵗ ".join(args) + ")",
+    )
+)
+
+
+def _slice_shape(tys, params) -> Type:
+    start, limit, stride = params["start"], params["limit"], params["stride"]
+    if any(s != 1 for s in stride):
+        raise ShapeError("strided slices are not supported")
+    dims = tuple(dim_sub(hi, lo) for lo, hi in zip(start, limit))
+    return Type(tys[0].dtype, dims)
+
+
+register(
+    OpDef(
+        "slice",
+        "structural",
+        _slice_shape,
+        lambda x, *, start, limit, stride: x[
+            tuple(slice(a, b, c) for a, b, c in zip(start, limit, stride))
+        ],
+        lambda args, params: f"(Tensor.slice {args[0]} {params['start'][0]})",
+    )
+)
+
+
+def _squeeze_shape(tys, params) -> Type:
+    axes = set(params["dimensions"])
+    sh = tuple(d for i, d in enumerate(tys[0].shape) if i not in axes)
+    return Type(tys[0].dtype, sh)
+
+
+register(
+    OpDef(
+        "squeeze",
+        "structural",
+        _squeeze_shape,
+        lambda x, *, dimensions: np.squeeze(x, axis=tuple(dimensions)),
+        lambda args, params: f"(Tensor.squeeze {args[0]})",
+    )
+)
+
+
+register(
+    OpDef(
+        "identity",
+        "structural",
+        _same_as_first,
+        lambda x: x,
+        lambda args, params: args[0],
+    )
+)
+
+
+def _of_int_shape(tys, params) -> Type:
+    return Type(REAL, tys[0].shape)
+
+
+register(
+    OpDef(
+        "of_int",
+        "structural",
+        _of_int_shape,
+        lambda x: np.asarray(x, np.float64),
+        lambda args, params: f"(Tensor.ofInt {args[0]})",
+    )
+)
+
+
+def _diff_shape(tys, params) -> Type:
+    if tys[0].rank != 1:
+        raise ShapeError("diff is supported for rank-1 arrays only")
+    return Type(tys[0].dtype, (dim_sub(tys[0].shape[0], 1),))
+
+
+register(
+    OpDef(
+        "diff",
+        "structural",
+        _diff_shape,
+        lambda x: np.diff(x),
+        lambda args, params: f"(Tensor.diff {args[0]})",
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Reductions
+# --------------------------------------------------------------------------
+
+
+def _reduce_impl(np_fn):
+    def impl(x, *, axes):
+        return np_fn(x, axis=tuple(axes))
+
+    return impl
+
+
+for _name, _np_fn, _lean_fn in [
+    ("sum", np.sum, "Tensor.sum"),
+    ("prod", np.prod, "Tensor.prod"),
+    ("maximum", np.max, "Tensor.maximum"),
+    ("minimum", np.min, "Tensor.minimum"),
+]:
+    register(
+        OpDef(
+            _name,
+            "reduce",
+            _to_scalar,
+            _reduce_impl(_np_fn),
+            (lambda fn: lambda args, params: f"({fn} {args[0]})")(_lean_fn),
+            note="full reduction to a scalar; partial reductions are rejected at "
+            "lowering time",
+        )
+    )
+
+
+# --------------------------------------------------------------------------
+# Contraction
+# --------------------------------------------------------------------------
+
+
+register(
+    OpDef(
+        "mean",
+        "reduce",
+        _to_scalar,
+        lambda x: np.mean(x),
+        lambda args, params: f"(Tensor.mean {args[0]})",
+        note="mean is kept primitive so that `n ≠ 0` does not leak into every "
+        "theorem as a division side condition",
+    )
+)
+
+
+def _matvec_shape(tys, params) -> Type:
+    (m, n), (n2,) = tys[0].shape, tys[1].shape
+    if n != n2:
+        raise ShapeError(f"matvec dimension mismatch: {tys[0]} @ {tys[1]}")
+    return Type(REAL, (m,))
+
+
+register(
+    OpDef(
+        "matvec",
+        "contract",
+        _matvec_shape,
+        lambda a, v: a @ v,
+        lambda args, params: f"(Tensor.matvec {args[0]} {args[1]})",
+    )
+)
+
+
+def _matmul_shape(tys, params) -> Type:
+    (m, k), (k2, n) = tys[0].shape, tys[1].shape
+    if k != k2:
+        raise ShapeError(f"matmul dimension mismatch: {tys[0]} @ {tys[1]}")
+    return Type(REAL, (m, n))
+
+
+register(
+    OpDef(
+        "matmul",
+        "contract",
+        _matmul_shape,
+        lambda a, b: a @ b,
+        lambda args, params: f"(Tensor.matmul {args[0]} {args[1]})",
+    )
+)
+
+
+def _dot_shape(tys, params) -> Type:
+    return Type(REAL, ())
+
+
+register(
+    OpDef(
+        "dot",
+        "contract",
+        _dot_shape,
+        lambda a, b: np.dot(a, b),
+        lambda args, params: f"(Tensor.dot {args[0]} {args[1]})",
+    )
+)

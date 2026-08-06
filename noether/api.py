@@ -1,0 +1,166 @@
+"""The decorators.
+
+``@prove`` attaches properties to a kernel; the kernel itself stays an ordinary
+JAX function that runs, jits and differentiates exactly as before.  Nothing is
+checked at import time -- checking happens in ``noether check`` or under pytest,
+because tracing and proving are far too slow to do on every import.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from .errors import SpecError
+from .spec.properties import Custom, Property
+from .spec.trace import Obligation
+from .tracing import signature_specs, source_of
+from .typing import ArraySpec, specs_from_shapes
+
+
+@dataclass
+class KernelSpec:
+    """A decorated function together with the properties claimed about it."""
+
+    fn: Callable
+    properties: tuple[Property, ...]
+    specs: Mapping[str, ArraySpec]
+    source: str | None
+    admitted: frozenset[str] = frozenset()
+
+    @property
+    def name(self) -> str:
+        return self.fn.__name__
+
+    def build_obligations(self) -> list[Obligation]:
+        out: list[Obligation] = []
+        for prop in self.properties:
+            out.extend(prop.obligations(self.fn, self.specs, self.source))
+        return out
+
+
+#: Every kernel decorated in this process, in decoration order.
+_REGISTRY: list[KernelSpec] = []
+
+
+def registry() -> list[KernelSpec]:
+    return list(_REGISTRY)
+
+
+def clear_registry() -> None:
+    _REGISTRY.clear()
+
+
+def prove(
+    *args: Property | Callable,
+    shapes: Mapping[str, Any] | None = None,
+    assume: Sequence[Callable] = (),
+    admit: Sequence[str] = (),
+    **kwargs,
+) -> Callable:
+    """Attach proof obligations to a JAX kernel.
+
+    Two call forms.  As a decorator, when you own the function::
+
+        @nth.prove(nth.Conserves(nth.sum, of="u"))
+        def fv_step(u: Real["n"], lam: Real[()]) -> Real["n"]:
+            ...
+
+    Or applied to a function that already exists, leaving it untouched::
+
+        def fv_step(u, lam):           # ordinary JAX, no Noether types
+            ...
+
+        nth.prove(fv_step, nth.Conserves(nth.sum, of="u"),
+                  shapes={"u": "n", "lam": ()})
+
+    The second form is the point: pointing Noether at a codebase should not
+    require editing the code being verified.
+
+    ``shapes`` declares each parameter's shape -- a symbolic name like ``"n"``
+    proves the property for every size, an integer proves it only at that size
+    (and the report says which).  Without ``shapes``, the shapes are read from
+    ``Real[...]`` annotations.
+
+    ``assume`` declares hypotheses every obligation may use, written against
+    the kernel's parameters::
+
+        @nth.prove(nth.Preserves("nonneg"), assume=[lambda k: nth.ge(k, 0.0)])
+
+    They are recorded in the trust ledger: a theorem that silently depends on
+    an unnoticed hypothesis is the classic way to fool yourself.
+
+    ``admit`` names theorems to accept without proof.  They are recorded in the
+    trust ledger permanently; this is an escape hatch, not a shortcut.
+    """
+    subject: Callable | None = None
+    if args and not isinstance(args[0], Property) and callable(args[0]):
+        subject, args = args[0], args[1:]
+    properties = args
+
+    if not properties:
+        raise SpecError(
+            "prove() needs at least one property, e.g. "
+            "prove(Conserves(nth.sum, of='u'))"
+        )
+    for p in properties:
+        if not isinstance(p, Property):
+            raise SpecError(
+                f"prove() takes Property objects, got {type(p).__name__}. "
+                "Did you mean Conserves(...) rather than Conserves?"
+            )
+    if kwargs:
+        raise SpecError(f"unexpected prove() arguments: {sorted(kwargs)}")
+
+    def deco(fn: Callable) -> Callable:
+        specs = (
+            specs_from_shapes(fn, dict(shapes))
+            if shapes is not None
+            else signature_specs(fn)
+        )
+        for p in properties:
+            p.assume = tuple(assume)
+        spec = KernelSpec(
+            fn=fn,
+            properties=tuple(properties),
+            specs=specs,
+            source=source_of(fn),
+            admitted=frozenset(admit),
+        )
+        _REGISTRY.append(spec)
+        fn.__noether__ = spec  # type: ignore[attr-defined]
+        return fn
+
+    # `prove(fn, ...)` registers immediately and hands the function straight
+    # back, so it can be used on an import from another module.
+    return deco(subject) if subject is not None else deco
+
+
+def theorem(
+    name: str | None = None,
+    *,
+    extra_args: Mapping[str, ArraySpec] | None = None,
+) -> Callable:
+    """Declare an explicit obligation about a kernel.
+
+    The decorated function receives the kernel plus every declared argument and
+    returns a proposition (optionally ``(hypotheses, conclusion)``)::
+
+        @nth.theorem("flux_bounded")
+        def _(fv_step, u, lam):
+            out = fv_step(u, lam)
+            return nth.forall_idx(out, lambda i: nth.le(nth.at(out, i), jnp.max(u)))
+    """
+
+    def deco(build: Callable) -> Callable:
+        prop = Custom(build=build, name=name or build.__name__, extra_args=extra_args)
+        build.__noether_property__ = prop  # type: ignore[attr-defined]
+        return build
+
+    return deco
+
+
+def properties_of(fn: Callable) -> tuple[Property, ...]:
+    spec = getattr(fn, "__noether__", None)
+    return spec.properties if spec is not None else ()

@@ -1,0 +1,213 @@
+"""``noether`` command line."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import shutil
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import __version__
+from .api import KernelSpec, registry
+from .check import Checker
+from .errors import LeanNotFound, NoetherError
+from .lean.project import find_lake
+from .report import exit_code, ledger_from, render
+from .validate import ops_used, untested_primitives, validate
+
+
+def _load(paths: Sequence[str]) -> list[KernelSpec]:
+    """Import the given files/packages so their decorators run."""
+    targets: list[Path] = []
+    for raw in paths or ["."]:
+        p = Path(raw)
+        if p.is_dir():
+            targets.extend(
+                sorted(
+                    q
+                    for q in p.rglob("*.py")
+                    if not q.name.startswith("_") and ".lake" not in q.parts
+                )
+            )
+        elif p.suffix == ".py":
+            targets.append(p)
+        else:
+            raise NoetherError(f"don't know how to load {raw!r}")
+
+    root = str(Path.cwd())
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    for path in targets:
+        spec = importlib.util.spec_from_file_location(
+            f"_noether_target_{path.stem}", path
+        )
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except Exception as exc:  # noqa: BLE001 - a bad target file is user error
+            print(f"warning: could not import {path}: {exc}", file=sys.stderr)
+    return registry()
+
+
+# --------------------------------------------------------------------------
+
+
+def cmd_check(args) -> int:
+    kernels = _load(args.paths)
+    if not kernels:
+        print("no @prove-decorated kernels found", file=sys.stderr)
+        return 1
+    checker = Checker.create(use_cache=not args.no_cache)
+    results = checker.check(kernels, emit_only=False, verbose=args.verbose)
+    print(render(results, verbose=args.verbose))
+    if args.ledger:
+        print()
+        print(ledger_from(results).render())
+    return exit_code(results)
+
+
+def cmd_emit(args) -> int:
+    kernels = _load(args.paths)
+    checker = Checker.create(use_cache=False)
+    results = checker.check(kernels, emit_only=True, verbose=args.verbose)
+    seen = {r.lean_file for r in results if r.lean_file}
+    for f in sorted(x for x in seen if x):
+        print(f)
+    if args.show:
+        for f in sorted(x for x in seen if x):
+            print()
+            print(Path(f).read_text())
+    return 0
+
+
+def cmd_status(args) -> int:
+    kernels = _load(args.paths)
+    checker = Checker.create(use_cache=True)
+    results = checker.check(kernels, emit_only=args.emit_only)
+    print(render(results))
+    print()
+    ledger = ledger_from(results)
+    covered: set[str] = set()
+    for kernel in kernels:
+        try:
+            for ob in kernel.build_obligations():
+                covered |= ops_used(ob.func)
+        except NoetherError:
+            pass
+    ledger.untested_primitives = untested_primitives(sorted(covered))
+    print(ledger.render())
+    return exit_code(results)
+
+
+def cmd_validate(args) -> int:
+    kernels = _load(args.paths)
+    failures = 0
+    for kernel in kernels:
+        report = validate(kernel.fn, kernel.specs, seed=args.seed)
+        mark = "✓" if report.ok else "✗"
+        print(
+            f"  {mark} {report.kernel:<24} {report.trials} trials, "
+            f"max relative error {report.max_error:.3g}"
+        )
+        if not report.ok:
+            failures += 1
+            print(f"      {report.detail}")
+    print()
+    print(
+        "The IR lowering agrees with JAX."
+        if not failures
+        else f"{failures} kernel(s) disagree with JAX -- this is a Noether bug."
+    )
+    return 1 if failures else 0
+
+
+def cmd_init(args) -> int:
+    root = Path(args.directory or ".").resolve() / "lean"
+    packaged = Path(__file__).resolve().parents[1] / "lean"
+    if root.exists():
+        print(f"{root} already exists")
+    else:
+        shutil.copytree(
+            packaged,
+            root,
+            ignore=shutil.ignore_patterns(".lake", "*.olean", "Generated", "Proofs"),
+        )
+        print(f"created {root}")
+    try:
+        lake = find_lake()
+    except LeanNotFound as exc:
+        print(exc)
+        return 1
+    print("fetching Mathlib (this is the slow part; it is cached afterwards)")
+    subprocess.run([lake, "update", "-R"], cwd=root, check=False)
+    subprocess.run([lake, "exe", "cache", "get"], cwd=root, check=False)
+    proc = subprocess.run([lake, "build", "Noether"], cwd=root, check=False)
+    return proc.returncode
+
+
+def cmd_ops(args) -> int:
+    from .ir.registry import all_ops
+
+    print("IR operations (Noether's trusted computing base):")
+    for name, op in sorted(all_ops().items()):
+        guards = " [side condition]" if op.guards else ""
+        print(f"  {name:<16} {op.kind:<12}{guards}")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="noether",
+        description="Prove mathematical properties of JAX code through Lean 4.",
+    )
+    parser.add_argument("--version", action="version", version=f"noether {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_paths(p):
+        p.add_argument("paths", nargs="*", help="files or directories to scan")
+        p.add_argument("-v", "--verbose", action="store_true")
+        return p
+
+    c = add_paths(sub.add_parser("check", help="prove the declared properties"))
+    c.add_argument("--no-cache", action="store_true")
+    c.add_argument("--ledger", action="store_true", help="print the trust ledger")
+    c.set_defaults(func=cmd_check)
+
+    e = add_paths(sub.add_parser("emit", help="write Lean without building it"))
+    e.add_argument("--show", action="store_true", help="print the generated Lean")
+    e.set_defaults(func=cmd_emit)
+
+    s = add_paths(sub.add_parser("status", help="results plus the full trust ledger"))
+    s.add_argument("--emit-only", action="store_true")
+    s.set_defaults(func=cmd_status)
+
+    v = add_paths(
+        sub.add_parser(
+            "validate", help="differentially test the IR lowering against JAX"
+        )
+    )
+    v.add_argument("--seed", type=int, default=0)
+    v.set_defaults(func=cmd_validate)
+
+    i = sub.add_parser("init", help="create and build the Lean project")
+    i.add_argument("directory", nargs="?")
+    i.set_defaults(func=cmd_init)
+
+    o = sub.add_parser("ops", help="list translatable operations")
+    o.set_defaults(func=cmd_ops)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except NoetherError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

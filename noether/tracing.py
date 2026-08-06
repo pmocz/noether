@@ -1,0 +1,62 @@
+"""Turn a decorated Python function into Noether IR."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Mapping
+
+import jax
+
+from .errors import SpecError
+from .ir.core import Func
+from .ir.from_jaxpr import lower_closed_jaxpr
+from .typing import ArraySpec, to_jax_avals
+
+
+def signature_specs(fn: Callable) -> dict[str, ArraySpec]:
+    """Read ``Real[...]`` annotations off a function signature."""
+    sig = inspect.signature(fn)
+    specs: dict[str, ArraySpec] = {}
+    for pname, p in sig.parameters.items():
+        ann = p.annotation
+        if ann is inspect.Parameter.empty:
+            raise SpecError(
+                f"{fn.__name__}: parameter {pname!r} has no Noether annotation. "
+                "Annotate every parameter, e.g. `u: Real['n']` for a symbolic "
+                "length or `dt: Real[()]` for a scalar."
+            )
+        if not isinstance(ann, ArraySpec):
+            raise SpecError(
+                f"{fn.__name__}: parameter {pname!r} is annotated {ann!r}, which "
+                "is not a Noether type. Use Real[...] / Int[...] / Bool[...]."
+            )
+        specs[pname] = ann
+    return specs
+
+
+def source_of(fn: Callable) -> str:
+    try:
+        f = inspect.getsourcefile(fn) or "<unknown>"
+        _, line = inspect.getsourcelines(fn)
+        return f"{f}:{line}"
+    except (OSError, TypeError):  # pragma: no cover - builtins, exec'd code
+        return "<unknown>"
+
+
+def trace(
+    fn: Callable,
+    specs: Mapping[str, ArraySpec] | None = None,
+    *,
+    name: str | None = None,
+) -> Func:
+    """Trace ``fn`` at its declared shapes and lower the jaxpr to Noether IR."""
+    specs = dict(specs) if specs is not None else signature_specs(fn)
+    avals = to_jax_avals(specs)
+    order = list(specs)
+    closed = jax.make_jaxpr(fn)(*[avals[k] for k in order])
+    return lower_closed_jaxpr(
+        closed,
+        name or fn.__name__,
+        param_names=order,
+        source=source_of(fn),
+    )

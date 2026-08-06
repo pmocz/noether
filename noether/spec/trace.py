@@ -1,0 +1,213 @@
+"""Turning a property into a proof obligation.
+
+The trick here is that a property is traced *once*.  The builder returns a
+:class:`~noether.spec.prop.Prop` whose value positions hold live JAX tracers;
+during the same trace those values are collected into a flat tuple and replaced
+by :class:`~noether.spec.prop.Slot` markers.  The tuple becomes the traced
+function's outputs, so the logical skeleton and the numerical program share one
+let-chain -- no re-tracing, no risk of the two drifting apart.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import jax
+
+from ..errors import SpecError
+from ..ir.core import Expr, Func, Tup
+from ..ir.from_jaxpr import lower_closed_jaxpr
+from ..ir.inline import inline
+from ..typing import ArraySpec, to_jax_avals
+from .prop import (
+    Compare,
+    Conj,
+    Disj,
+    ForallIdx,
+    Implies,
+    Indexed,
+    IndexVar,
+    Not,
+    Pointwise,
+    Prop,
+    Slot,
+)
+
+# A builder maps declared arguments (by name) to (hypotheses, conclusion).
+Builder = Callable[..., "tuple[Sequence[Prop], Prop]"]
+
+
+@dataclass(frozen=True)
+class Obligation:
+    """One theorem Noether will ask Lean to prove."""
+
+    name: str
+    property_name: str
+    func: Func
+    hypotheses: tuple[Prop, ...]
+    conclusion: Prop
+    specs: Mapping[str, ArraySpec]
+    source: str | None = None
+    note: str = ""
+
+    @property
+    def dim_vars(self) -> tuple[str, ...]:
+        names: list[str] = []
+        for spec in self.specs.values():
+            for n in spec.symbolic_names:
+                if n not in names:
+                    names.append(n)
+        return tuple(names)
+
+    @property
+    def is_symbolic(self) -> bool:
+        return bool(self.dim_vars)
+
+
+def opaque(fn: Callable) -> Callable:
+    """Call ``fn`` so that it survives tracing as a single sub-jaxpr.
+
+    ``jax.jit`` introduces a ``pjit`` equation, which the lowering turns into a
+    :class:`~noether.ir.core.Call`.  The effect is that the emitted Lean says
+    ``fv_step u lam`` rather than re-inlining the kernel into every theorem --
+    statements stay readable and one ``def`` is shared by all its properties.
+    """
+    return jax.jit(fn)
+
+
+def build_obligation(
+    name: str,
+    property_name: str,
+    builder: Builder,
+    specs: Mapping[str, ArraySpec],
+    *,
+    source: str | None = None,
+    note: str = "",
+) -> Obligation:
+    specs = dict(specs)
+    avals = to_jax_avals(specs)
+    order = list(specs)
+    counter = itertools.count()
+    captured: dict[str, Any] = {}
+
+    def wrapper(*args):
+        result = builder(**dict(zip(order, args)))
+        if not (isinstance(result, tuple) and len(result) == 2):
+            raise SpecError(
+                f"property {property_name!r} must return (hypotheses, conclusion)"
+            )
+        hyps, concl = result
+        values: list[Any] = []
+        skeleton_hyps = tuple(_collect(h, values, counter) for h in hyps)
+        skeleton_concl = _collect(concl, values, counter)
+        captured["hyps"] = skeleton_hyps
+        captured["concl"] = skeleton_concl
+        if not values:
+            raise SpecError(
+                f"property {property_name!r} produced no traced values; a "
+                "proposition must mention at least one program value"
+            )
+        return tuple(values)
+
+    closed = jax.make_jaxpr(wrapper)(*[avals[k] for k in order])
+    func = lower_closed_jaxpr(closed, name, param_names=order, source=source)
+
+    slots = _result_slots(func)
+    resolve = lambda v: _resolve(v, slots)
+    return Obligation(
+        name=name,
+        property_name=property_name,
+        func=func,
+        hypotheses=tuple(_map_values(h, resolve) for h in captured["hyps"]),
+        conclusion=_map_values(captured["concl"], resolve),
+        specs=specs,
+        source=source,
+        note=note,
+    )
+
+
+def _result_slots(func: Func) -> list[Expr]:
+    """The traced outputs, one per collected value.
+
+    Inlined, because a proposition has nowhere to put the let-chain: the
+    statement has to be a self-contained term.  Calls are *not* expanded, so
+    ``fv_step u lam`` survives into the theorem.
+    """
+    result = inline(func)
+    if isinstance(result, Tup):
+        return list(result.elts)
+    return [result]
+
+
+def _resolve(v: Any, slots: Sequence[Expr]) -> Expr:
+    if isinstance(v, Slot):
+        return slots[v.index]
+    raise SpecError(f"unresolved value {v!r} in proposition")
+
+
+# --------------------------------------------------------------------------
+# Prop traversal
+# --------------------------------------------------------------------------
+
+
+def _collect(p: Prop, values: list, counter) -> Prop:
+    """Replace every traced value in ``p`` with a :class:`Slot`."""
+
+    def take(v):
+        if isinstance(v, Indexed):
+            return Indexed(take(v.array), v.index)
+        values.append(v)
+        return Slot(len(values) - 1)
+
+    return _rebuild(p, take, counter, values)
+
+
+def _rebuild(p: Prop, take, counter, values) -> Prop:
+    if isinstance(p, Compare):
+        return Compare(p.op, take(p.lhs), take(p.rhs))
+    if isinstance(p, Conj):
+        return Conj(tuple(_rebuild(q, take, counter, values) for q in p.parts))
+    if isinstance(p, Disj):
+        return Disj(tuple(_rebuild(q, take, counter, values) for q in p.parts))
+    if isinstance(p, Implies):
+        return Implies(
+            _rebuild(p.hyp, take, counter, values),
+            _rebuild(p.concl, take, counter, values),
+        )
+    if isinstance(p, Not):
+        return Not(_rebuild(p.inner, take, counter, values))
+    if isinstance(p, Pointwise):
+        return Pointwise(p.kind, take(p.over))
+    if isinstance(p, ForallIdx):
+        iv = IndexVar(f"i{next(counter)}")
+        expanded = _rebuild(p.body(iv), take, counter, values)
+        return ForallIdx(take(p.over), p.body, expanded, iv)
+    raise SpecError(f"unknown proposition node {type(p).__name__}")
+
+
+def _map_values(p: Prop, fn) -> Prop:
+    """Apply ``fn`` to every value position, keeping the skeleton."""
+
+    def go(v):
+        if isinstance(v, Indexed):
+            return Indexed(go(v.array), v.index)
+        return fn(v)
+
+    if isinstance(p, Compare):
+        return Compare(p.op, go(p.lhs), go(p.rhs))
+    if isinstance(p, Conj):
+        return Conj(tuple(_map_values(q, fn) for q in p.parts))
+    if isinstance(p, Disj):
+        return Disj(tuple(_map_values(q, fn) for q in p.parts))
+    if isinstance(p, Implies):
+        return Implies(_map_values(p.hyp, fn), _map_values(p.concl, fn))
+    if isinstance(p, Not):
+        return Not(_map_values(p.inner, fn))
+    if isinstance(p, Pointwise):
+        return Pointwise(p.kind, go(p.over))
+    if isinstance(p, ForallIdx):
+        return ForallIdx(go(p.over), p.body, _map_values(p._expanded, fn), p.ivar)
+    raise SpecError(f"unknown proposition node {type(p).__name__}")

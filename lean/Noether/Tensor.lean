@@ -1,0 +1,140 @@
+import Noether.Index
+import Mathlib.Algebra.BigOperators.Fin
+import Mathlib.Algebra.Order.BigOperators.Group.Finset
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Order.ConditionallyCompleteLattice.Finset
+
+/-!
+# Tensors
+
+`Tensor s = Idx s → ℝ`.  Real-valued, total, and a plain function type, so the
+pointwise algebraic structure comes from the `Pi` instances and rewriting is
+ordinary `funext` + `simp`.
+
+Every operation here is **total**.  Where JAX would produce `inf` or `nan`
+(division by zero, `sqrt` of a negative), Lean's `ℝ` produces a junk value
+instead; Noether does not paper over the difference -- it emits the domain
+condition as an explicit hypothesis on the generated theorem.  See
+`noether/lean/theorem.py`.
+-/
+
+namespace Noether
+
+/-- A real tensor of shape `s`. -/
+def Tensor (s : Shape) : Type := Idx s → ℝ
+
+namespace Tensor
+
+variable {s : Shape}
+
+-- `ℝ` is noncomputable in Mathlib, so the pointwise algebra is too.  Tensors
+-- exist to be reasoned about, not evaluated; `Noether/Float.lean` is where a
+-- computable mirror would go.
+noncomputable instance : Add (Tensor s) := inferInstanceAs (Add (Idx s → ℝ))
+noncomputable instance : Sub (Tensor s) := inferInstanceAs (Sub (Idx s → ℝ))
+noncomputable instance : Mul (Tensor s) := inferInstanceAs (Mul (Idx s → ℝ))
+noncomputable instance : Div (Tensor s) := inferInstanceAs (Div (Idx s → ℝ))
+noncomputable instance : Neg (Tensor s) := inferInstanceAs (Neg (Idx s → ℝ))
+noncomputable instance : Zero (Tensor s) := inferInstanceAs (Zero (Idx s → ℝ))
+noncomputable instance : One (Tensor s) := inferInstanceAs (One (Idx s → ℝ))
+noncomputable instance : SMul ℝ (Tensor s) := inferInstanceAs (SMul ℝ (Idx s → ℝ))
+noncomputable instance : Inhabited (Tensor s) := ⟨fun _ => 0⟩
+
+@[simp] theorem add_apply (a b : Tensor s) (i) : (a + b) i = a i + b i := rfl
+@[simp] theorem sub_apply (a b : Tensor s) (i) : (a - b) i = a i - b i := rfl
+@[simp] theorem mul_apply (a b : Tensor s) (i) : (a * b) i = a i * b i := rfl
+@[simp] theorem div_apply (a b : Tensor s) (i) : (a / b) i = a i / b i := rfl
+@[simp] theorem neg_apply (a : Tensor s) (i) : (-a) i = -(a i) := rfl
+@[simp] theorem zero_apply (i : Idx s) : (0 : Tensor s) i = 0 := rfl
+@[simp] theorem smul_apply (c : ℝ) (a : Tensor s) (i) : (c • a) i = c * a i := rfl
+
+theorem ext_iff {a b : Tensor s} : a = b ↔ ∀ i, a i = b i := funext_iff
+
+@[ext] theorem ext {a b : Tensor s} (h : ∀ i, a i = b i) : a = b := funext h
+
+/-! ## Construction and mapping -/
+
+/-- The constant tensor -- what a scalar broadcast lowers to. -/
+def replicate (c : ℝ) : Tensor s := fun _ => c
+
+/-- Pointwise application of a real function. -/
+def map (f : ℝ → ℝ) (t : Tensor s) : Tensor s := fun i => f (t i)
+
+/-- Pointwise application of a binary real function. -/
+def map₂ (f : ℝ → ℝ → ℝ) (a b : Tensor s) : Tensor s := fun i => f (a i) (b i)
+
+/-- Cast of an integer-valued tensor; integers are modelled as reals throughout. -/
+def ofInt (t : Tensor s) : Tensor s := t
+
+@[simp] theorem replicate_apply (c : ℝ) (i : Idx s) : (replicate c : Tensor s) i = c := rfl
+@[simp] theorem map_apply (f : ℝ → ℝ) (t : Tensor s) (i) : map f t i = f (t i) := rfl
+@[simp] theorem map₂_apply (f : ℝ → ℝ → ℝ) (a b : Tensor s) (i) :
+    map₂ f a b i = f (a i) (b i) := rfl
+@[simp] theorem ofInt_apply (t : Tensor s) (i) : ofInt t i = t i := rfl
+
+/-! ## Masks and selection -/
+
+/-- A boolean mask over the index set. -/
+def Mask (s : Shape) : Type := Idx s → Bool
+
+/-- Pointwise comparison producing a mask. -/
+def cmp₂ (r : ℝ → ℝ → Prop) [DecidableRel r] (a b : Tensor s) : Mask s :=
+  fun i => decide (r (a i) (b i))
+
+/-- `select m a b` takes from `a` where the mask holds, from `b` otherwise. -/
+def select (m : Mask s) (a b : Tensor s) : Tensor s := fun i => if m i then a i else b i
+
+@[simp] theorem select_apply (m : Mask s) (a b : Tensor s) (i) :
+    select m a b i = if m i then a i else b i := rfl
+
+/-! ## Reductions -/
+
+/-- Sum over every index. -/
+def sum (t : Tensor s) : ℝ := ∑ i, t i
+
+/-- Product over every index. -/
+def prod (t : Tensor s) : ℝ := ∏ i, t i
+
+/-- Arithmetic mean.  Kept primitive so that `n ≠ 0` does not leak into every
+theorem as a division side condition; for an empty shape this is `0`. -/
+noncomputable def mean (t : Tensor s) : ℝ := sum t / (Fintype.card (Idx s) : ℝ)
+
+/-- Maximum over every index (`0` when the index set is empty). -/
+noncomputable def maximum (t : Tensor s) : ℝ := ⨆ i, t i
+
+/-- Minimum over every index (`0` when the index set is empty). -/
+noncomputable def minimum (t : Tensor s) : ℝ := ⨅ i, t i
+
+/-! ## Rank-1 structure -/
+
+/-- Cyclic shift of a rank-1 tensor.
+
+Defined by composition with the permutation `rollPerm`, which is exactly what
+makes `sum_roll` a one-liner. -/
+def roll {n : ℕ} (t : Tensor [n]) (k : ℤ) : Tensor [n] :=
+  fun i => t (rollPerm n k i.1, i.2)
+
+/-- First difference, `(diff t) i = t (i+1) - t i`. -/
+def diff {n : ℕ} (t : Tensor [n + 1]) : Tensor [n] :=
+  fun i => t (i.1.succ, i.2) - t (i.1.castSucc, i.2)
+
+/-- Prefix slice starting at `start`. -/
+def slice {n : ℕ} (t : Tensor [n]) (start : ℕ) {m : ℕ} (h : start + m ≤ n := by omega) :
+    Tensor [m] :=
+  fun i => t (⟨start + i.1, by omega⟩, i.2)
+
+/-! ## Contractions -/
+
+def dot {n : ℕ} (a b : Tensor [n]) : ℝ := ∑ i : Fin n, a (i, ()) * b (i, ())
+
+def matvec {m n : ℕ} (a : Tensor [m, n]) (v : Tensor [n]) : Tensor [m] :=
+  fun i => ∑ j : Fin n, a (i.1, j, ()) * v (j, ())
+
+def matmul {m k n : ℕ} (a : Tensor [m, k]) (b : Tensor [k, n]) : Tensor [m, n] :=
+  fun i => ∑ j : Fin k, a (i.1, j, ()) * b (j, i.2.1, ())
+
+def transpose {m n : ℕ} (a : Tensor [m, n]) : Tensor [n, m] :=
+  fun i => a (i.2.1, i.1, ())
+
+end Tensor
+end Noether

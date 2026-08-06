@@ -1,0 +1,522 @@
+"""Lowering: ``jaxpr`` -> Noether IR.
+
+This is the only module that knows JAX's primitive surface.  Everything it
+cannot translate exactly becomes an :class:`~noether.errors.UnsupportedPrimitive`
+with a hint -- never an approximation.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import numpy as np
+
+from ..errors import ShapeError, UnsupportedPrimitive
+from . import idiom
+from .core import (
+    BOOL,
+    INT,
+    REAL,
+    Binding,
+    Call,
+    Const,
+    Expr,
+    Func,
+    Lit,
+    Prim,
+    Proj,
+    Scan,
+    Tup,
+    Type,
+    Var,
+)
+from .idiom import match_roll
+from .registry import lookup
+from .shapes import from_jax_dim, from_jax_shape
+
+# Handlers take (ctx, eqn, lowered_args) and return an Expr (or a tuple of them
+# for multi-output primitives).
+Handler = Callable[["LoweringCtx", Any, Sequence[Expr]], Any]
+_HANDLERS: dict[str, Handler] = {}
+
+
+def handler(*names: str):
+    def deco(fn: Handler):
+        for n in names:
+            _HANDLERS[n] = fn
+        return fn
+
+    return deco
+
+
+def supported_primitives() -> list[str]:
+    return sorted(_HANDLERS)
+
+
+# --------------------------------------------------------------------------
+
+
+def dtype_of(aval) -> str:
+    kind = np.dtype(aval.dtype).kind
+    if kind == "f":
+        return REAL
+    if kind in "iu":
+        return INT
+    if kind == "b":
+        return BOOL
+    raise UnsupportedPrimitive(
+        f"dtype {aval.dtype}",
+        hint="Noether models real, integer and boolean values only "
+        "(complex arithmetic has no Lean model here yet)",
+    )
+
+
+def type_of(aval) -> Type:
+    return Type(dtype_of(aval), from_jax_shape(aval.shape))
+
+
+class LoweringCtx:
+    """Per-function lowering state: name generation and sub-function accretion."""
+
+    def __init__(self, name: str, source: str | None = None):
+        self.name = name
+        self.source = source
+        self.bindings: list[Binding] = []
+        self.subfuncs: list[Func] = []
+        self.idioms: list[str] = []
+        self._counter = itertools.count()
+        self._const_counter = itertools.count()
+
+    def note_idiom(self, message: str) -> None:
+        """Record that a lowered idiom was rebuilt.
+
+        Recovery must never be invisible: the report prints these so a user can
+        see that Noether reinterpreted their code, and check it did so
+        correctly."""
+        if message not in self.idioms:
+            self.idioms.append(message)
+
+    def fresh(self, ty: Type, stem: str = "t") -> Var:
+        return Var(f"{stem}{next(self._counter)}", ty)
+
+    def bind(self, value: Expr, stem: str = "t") -> Expr:
+        """Let-bind an expression, so shared subterms are shared in Lean too."""
+        if isinstance(value, (Var, Lit, Const)):
+            return value
+        v = self.fresh(value.ty, stem)
+        self.bindings.append(Binding(v, value))
+        return v
+
+    def prim(self, op: str, args: Sequence[Expr], **params) -> Expr:
+        opdef = lookup(op)
+        ty = opdef.shape_rule([a.ty for a in args], params)
+        return Prim(op, tuple(args), dict(params), ty)
+
+
+def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape) -> list[Expr]:
+    """jaxpr allows scalar operands to stand in for full-shape ones.
+
+    Lean's ``Tensor`` has no implicit broadcasting -- ``Tensor.replicate`` is
+    explicit -- so we materialise it here rather than leaving the emitter to
+    guess.
+    """
+    out = []
+    for a in args:
+        if a.ty.shape != out_shape and a.ty.rank == 0 and len(out_shape) > 0:
+            a = Prim(
+                "replicate",
+                (a,),
+                {"shape": tuple(out_shape)},
+                Type(a.ty.dtype, tuple(out_shape)),
+            )
+        out.append(a)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Elementwise, comparison, selection
+# --------------------------------------------------------------------------
+
+_DIRECT = {
+    "add": "add",
+    "sub": "sub",
+    "mul": "mul",
+    "div": "div",
+    "neg": "neg",
+    "abs": "abs",
+    "exp": "exp",
+    "log": "log",
+    "sqrt": "sqrt",
+    "sin": "sin",
+    "cos": "cos",
+    "tanh": "tanh",
+    "sign": "sign",
+    "max": "max",
+    "min": "min",
+    "pow": "pow",
+    "lt": "lt",
+    "le": "le",
+    "gt": "gt",
+    "ge": "ge",
+    "eq": "eq",
+    "add_any": "add",
+}
+
+
+@handler(*_DIRECT)
+def _lower_direct(ctx, eqn, args):
+    op = _DIRECT[eqn.primitive.name]
+    out_shape = from_jax_shape(eqn.outvars[0].aval.shape)
+    return ctx.prim(op, _broadcast(ctx, args, out_shape))
+
+
+@handler("integer_pow")
+def _lower_integer_pow(ctx, eqn, args):
+    return ctx.prim("integer_pow", args, y=int(eqn.params["y"]))
+
+
+@handler("select_n")
+def _lower_select(ctx, eqn, args):
+    if len(args) != 3:
+        raise UnsupportedPrimitive(
+            "select_n with more than two branches",
+            hint="rewrite as nested jnp.where; Lean's Tensor.select is binary",
+        )
+    out_shape = from_jax_shape(eqn.outvars[0].aval.shape)
+    pred, on_false, on_true = _broadcast(ctx, args, out_shape)
+    return ctx.prim("select", (pred, on_false, on_true))
+
+
+@handler("stop_gradient", "copy", "convert_element_type", "reduce_precision")
+def _lower_identity(ctx, eqn, args):
+    src, dst = eqn.invars[0].aval, eqn.outvars[0].aval
+    if dtype_of(src) != dtype_of(dst):
+        if dtype_of(src) in (INT, BOOL) and dtype_of(dst) == REAL:
+            return ctx.prim("of_int", args)
+        raise UnsupportedPrimitive(
+            f"{eqn.primitive.name} ({src.dtype} -> {dst.dtype})",
+            hint="Noether models float->float conversion as the identity; "
+            "narrowing or real->int casts change semantics and are refused",
+        )
+    return args[0]
+
+
+# --------------------------------------------------------------------------
+# Structural
+# --------------------------------------------------------------------------
+
+
+@handler("broadcast_in_dim")
+def _lower_broadcast(ctx, eqn, args):
+    shape = from_jax_shape(eqn.params["shape"])
+    if args[0].ty.rank == 0:
+        return ctx.prim("replicate", args, shape=shape)
+    if args[0].ty.shape == shape:
+        return args[0]
+    raise UnsupportedPrimitive(
+        "broadcast_in_dim (non-scalar)",
+        hint=f"broadcasting {args[0].ty} to {Type(REAL, shape)} is not modelled; "
+        "reshape the operands explicitly, or reduce to a rank-1 kernel",
+    )
+
+
+@handler("noether_roll")
+def _lower_roll(ctx, eqn, args):
+    if int(eqn.params["axis"]) != 0 or args[0].ty.rank != 1:
+        raise UnsupportedPrimitive(
+            "noether_roll on a non-leading axis",
+            hint="Tensor.roll is currently defined for rank-1 tensors",
+        )
+    return ctx.prim("roll", args, shift=int(eqn.params["shift"]))
+
+
+@handler("noether_diff")
+def _lower_diff(ctx, eqn, args):
+    return ctx.prim("diff", args)
+
+
+@handler("noether_mean")
+def _lower_mean(ctx, eqn, args):
+    return ctx.prim("mean", args)
+
+
+@handler("transpose")
+def _lower_transpose(ctx, eqn, args):
+    return ctx.prim("transpose", args, permutation=tuple(eqn.params["permutation"]))
+
+
+@handler("squeeze")
+def _lower_squeeze(ctx, eqn, args):
+    return ctx.prim("squeeze", args, dimensions=tuple(eqn.params["dimensions"]))
+
+
+@handler("concatenate")
+def _lower_concat(ctx, eqn, args):
+    return ctx.prim("concatenate", args, dimension=int(eqn.params["dimension"]))
+
+
+@handler("slice")
+def _lower_slice(ctx, eqn, args):
+    strides = eqn.params["strides"] or (1,) * args[0].ty.rank
+    return ctx.prim(
+        "slice",
+        args,
+        start=from_jax_shape(eqn.params["start_indices"]),
+        limit=from_jax_shape(eqn.params["limit_indices"]),
+        stride=tuple(int(s) for s in strides),
+    )
+
+
+# --------------------------------------------------------------------------
+# Reductions
+# --------------------------------------------------------------------------
+
+_REDUCE = {
+    "reduce_sum": "sum",
+    "reduce_prod": "prod",
+    "reduce_max": "maximum",
+    "reduce_min": "minimum",
+}
+
+
+@handler(*_REDUCE)
+def _lower_reduce(ctx, eqn, args):
+    axes = tuple(eqn.params["axes"])
+    rank = args[0].ty.rank
+    if sorted(axes) != list(range(rank)):
+        raise UnsupportedPrimitive(
+            f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",
+            hint="only full reductions to a scalar are modelled; Lean's "
+            "Tensor.sum reduces every axis. Reduce the whole array, or "
+            "restructure the kernel to be rank-1.",
+        )
+    return ctx.prim(_REDUCE[eqn.primitive.name], args, axes=axes)
+
+
+@handler("dot_general")
+def _lower_dot(ctx, eqn, args):
+    (lc, rc), (lb, rb) = eqn.params["dimension_numbers"]
+    if lb or rb:
+        raise UnsupportedPrimitive(
+            "batched dot_general",
+            hint="batch dimensions are not modelled; vmap the proof obligation "
+            "instead, or express the contraction as matmul",
+        )
+    a, b = args
+    if a.ty.rank == 1 and b.ty.rank == 1 and lc == (0,) and rc == (0,):
+        return ctx.prim("dot", args)
+    if a.ty.rank == 2 and b.ty.rank == 1 and lc == (1,) and rc == (0,):
+        return ctx.prim("matvec", args)
+    if a.ty.rank == 2 and b.ty.rank == 2 and lc == (1,) and rc == (0,):
+        return ctx.prim("matmul", args)
+    raise UnsupportedPrimitive(
+        f"dot_general with contraction {lc}x{rc} on ranks ({a.ty.rank}, {b.ty.rank})",
+        hint="modelled contractions: vector·vector, matrix·vector, matrix·matrix",
+    )
+
+
+# --------------------------------------------------------------------------
+# Control flow and calls
+# --------------------------------------------------------------------------
+
+
+@handler(
+    "pjit",
+    "closed_call",
+    "core_call",
+    "custom_jvp_call",
+    "custom_vjp_call",
+    "custom_vjp_call_jaxpr",
+    "remat",
+    "checkpoint",
+)
+def _lower_call(ctx, eqn, args):
+    """Sub-jaxprs become their own Lean definitions.
+
+    Inlining would work, but one Lean ``def`` per Python helper keeps generated
+    code readable and lets a lemma proved about a helper be reused by every
+    caller.
+    """
+    inner = _closed_jaxpr_param(eqn)
+
+    # Before descending, check whether this call *is* a lowered idiom.  Plain
+    # `jnp.roll` arrives here as a slice/slice/concatenate sub-jaxpr whose shapes
+    # contain `mod(-k, n)`; lowering it literally yields a true but unprovable
+    # theorem, so we rebuild the shift instead.  See noether/ir/idiom.py.
+    rolled = match_roll(eqn, inner)
+    if rolled is not None and rolled.axis == 0 and args[0].ty.rank == 1:
+        ctx.note_idiom(idiom.describe("jnp.roll", ctx.source))
+        return ctx.prim("roll", args, shift=rolled.shift, axis=rolled.axis)
+
+    # `pjit` carries the Python function's name; using it directly means every
+    # property of `fv_step` refers to the *same* Lean `def fv_step`, which is
+    # what makes generated statements readable and lemmas reusable.
+    name = eqn.params.get("name")
+    sub = lower_closed_jaxpr(
+        inner,
+        _lean_name(name) if name else _lean_name(f"{ctx.name}_{eqn.primitive.name}"),
+        param_names=_arg_names(inner),
+    )
+    ctx.subfuncs.append(sub)
+    ctx.subfuncs.extend(sub.subfuncs)
+    if len(eqn.outvars) == 1:
+        return Call(sub, tuple(args), sub.result.ty)
+    call = Call(sub, tuple(args), Type("tuple", ()))
+    v = ctx.bind(call, "call")
+    return [Proj(v, i, type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+
+
+def _arg_names(closed) -> Sequence[str] | None:
+    """Recover the callee's Python parameter names.
+
+    Without this the generated Lean reads ``fv_step (x0 : ℝ) (x1 : Tensor [n])``,
+    which is correct and unreadable; the whole point of emitting definitions is
+    that a human can check the statement against what they wrote.
+    """
+    info = getattr(getattr(closed, "jaxpr", None), "debug_info", None)
+    names = getattr(info, "arg_names", None)
+    if not names:
+        return None
+    if len(names) != len(closed.jaxpr.invars):
+        return None
+    return [str(n) for n in names]
+
+
+def _closed_jaxpr_param(eqn):
+    for key in ("jaxpr", "call_jaxpr", "fun_jaxpr"):
+        if key in eqn.params:
+            return eqn.params[key]
+    raise UnsupportedPrimitive(
+        eqn.primitive.name, hint="no sub-jaxpr parameter found on this equation"
+    )
+
+
+@handler("scan")
+def _lower_scan(ctx, eqn, args):
+    p = eqn.params
+    if p.get("reverse"):
+        raise UnsupportedPrimitive(
+            "reverse scan", hint="Noether.Scan models a left fold only"
+        )
+    num_consts, num_carry = int(p["num_consts"]), int(p["num_carry"])
+    length = from_jax_dim(p["length"])
+    body = lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body"))
+    ctx.subfuncs.append(body)
+    ctx.subfuncs.extend(body.subfuncs)
+
+    consts = tuple(args[:num_consts])
+    init = tuple(args[num_consts : num_consts + num_carry])
+    xs = tuple(args[num_consts + num_carry :])
+    if len(eqn.outvars) != num_carry:
+        raise UnsupportedPrimitive(
+            "scan with per-step outputs (ys)",
+            hint="Noether models carry-only scans; return the accumulated "
+            "state instead of stacking per-step outputs",
+        )
+    ty = type_of(eqn.outvars[0].aval) if num_carry == 1 else Type("tuple", ())
+    scan = Scan(body, consts, init, xs, length, num_carry, ty)
+    if num_carry == 1:
+        return scan
+    v = ctx.bind(scan, "carry")
+    return [Proj(v, i, type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+
+
+# --------------------------------------------------------------------------
+# Driver
+# --------------------------------------------------------------------------
+
+
+def _lean_name(s: str) -> str:
+    out = "".join(c if c.isalnum() or c == "_" else "_" for c in s)
+    return out if out and not out[0].isdigit() else f"f_{out}"
+
+
+def lower_closed_jaxpr(
+    closed,
+    name: str,
+    *,
+    param_names: Sequence[str] | None = None,
+    source: str | None = None,
+) -> Func:
+    """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
+    jaxpr = closed.jaxpr
+    ctx = LoweringCtx(name, source)
+    env: dict[Any, Expr] = {}
+
+    for i, (cv, cval) in enumerate(zip(jaxpr.constvars, closed.consts)):
+        arr = np.asarray(cval)
+        env[cv] = Const(f"{name}_c{i}", arr, type_of(cv.aval))
+
+    params: list[Var] = []
+    for i, iv in enumerate(jaxpr.invars):
+        stem = (
+            param_names[i]
+            if param_names is not None and i < len(param_names)
+            else f"x{i}"
+        )
+        v = Var(_lean_name(stem), type_of(iv.aval))
+        params.append(v)
+        env[iv] = v
+
+    def read(atom) -> Expr:
+        if hasattr(atom, "val"):  # jax Literal
+            aval = atom.aval
+            ty = type_of(aval)
+            return Lit(np.asarray(atom.val).item(), Type(ty.dtype, ()))
+        if atom in env:
+            return env[atom]
+        # DropVar or an unbound var: only legal as an output we ignore
+        raise ShapeError(f"unbound jaxpr atom {atom!r} in {name}")
+
+    for eqn in jaxpr.eqns:
+        pname = eqn.primitive.name
+        h = _HANDLERS.get(pname)
+        if h is None:
+            raise UnsupportedPrimitive(pname, source=source or name)
+        args = [read(a) for a in eqn.invars]
+        out = h(ctx, eqn, args)
+        outs = out if isinstance(out, list) else [out]
+        if len(outs) != len(eqn.outvars):
+            raise ShapeError(
+                f"{pname} produced {len(outs)} results, jaxpr expects "
+                f"{len(eqn.outvars)}"
+            )
+        for ov, val in zip(eqn.outvars, outs):
+            if type(ov).__name__ == "DropVar":
+                continue
+            declared = type_of(ov.aval)
+            if val.ty.shape != declared.shape:
+                raise ShapeError(
+                    f"{pname} in {name}: lowered shape {val.ty} disagrees with "
+                    f"jaxpr shape {declared} -- this is a Noether bug"
+                )
+            env[ov] = ctx.bind(val)
+
+    results = [read(o) for o in jaxpr.outvars]
+    result: Expr = (
+        results[0] if len(results) == 1 else Tup(tuple(results), Type("tuple", ()))
+    )
+    dim_vars = sorted(set().union(*[p.ty.vars() for p in params]) if params else set())
+    idioms = list(ctx.idioms)
+    for f in ctx.subfuncs:
+        for note in f.idioms:
+            if note not in idioms:
+                idioms.append(note)
+    # Deduplicate sub-functions while keeping callee-first order.
+    seen, subs = set(), []
+    for f in ctx.subfuncs:
+        if f.name not in seen:
+            seen.add(f.name)
+            subs.append(f)
+    return Func(
+        name=_lean_name(name),
+        params=tuple(params),
+        body=tuple(ctx.bindings),
+        result=result,
+        dim_vars=tuple(dim_vars),
+        source=source,
+        subfuncs=tuple(subs),
+        idioms=tuple(idioms),
+    )

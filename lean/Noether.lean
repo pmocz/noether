@@ -1,0 +1,21 @@
+import Noether.Index
+import Noether.Tensor
+import Noether.Lemmas.Sum
+import Noether.Lemmas.Positivity
+import Noether.Scan
+import Noether.Tactic.Attr
+import Noether.Tactic.Auto
+
+/-!
+# Noether
+
+The Lean side of the Noether library: a real-valued tensor model, the lemmas
+that make numerical-kernel properties provable, and the `noether_auto` tactic.
+
+Generated obligations live in `Noether/Generated/` and import this module.
+Hand-written proofs live in `Noether/Proofs/` and are never overwritten.
+
+**Modelling assumption.**  Every float in the source program is modelled as a
+real number.  Theorems proved here say nothing about rounding, overflow, or the
+non-associativity of floating-point summation.  See `DESIGN.md` section 2.
+-/

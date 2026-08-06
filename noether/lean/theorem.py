@@ -1,0 +1,255 @@
+"""Proof obligations -> Lean theorems.
+
+Also where **side conditions** are handled.  Lean's `ℝ` is total: `x / 0 = 0`,
+`Real.sqrt (-1) = 0`.  JAX is not.  Silently adopting Lean's junk values would
+mean proving a theorem about a function that is not the one the user wrote, so
+every partial operation contributes an explicit hypothesis to the theorem and a
+line to the trust ledger.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from ..errors import NoetherError
+from ..ir.core import Expr, Prim, walk
+from ..ir.registry import lookup
+from ..spec.prop import (
+    Compare,
+    Conj,
+    Disj,
+    ForallIdx,
+    Implies,
+    Indexed,
+    Not,
+    Pointwise,
+    Prop,
+)
+from ..spec.trace import Obligation
+from .emit import INDENT, binders, emit_defs, emit_expr, inline
+
+
+@dataclass(frozen=True)
+class SideCondition:
+    """A domain hypothesis forced onto a theorem by a partial operation."""
+
+    name: str
+    lean: str
+    description: str
+
+
+@dataclass(frozen=True)
+class LeanTheorem:
+    name: str
+    statement: str
+    defs: tuple[str, ...]
+    side_conditions: tuple[SideCondition, ...]
+    obligation: Obligation
+
+    @property
+    def statement_hash(self) -> str:
+        return hashlib.sha256(self.statement.encode()).hexdigest()[:12]
+
+
+# --------------------------------------------------------------------------
+# Propositions
+# --------------------------------------------------------------------------
+
+
+def emit_prop(p: Prop) -> str:
+    if isinstance(p, Compare):
+        return f"{_value(p.lhs)} {p.op} {_value(p.rhs)}"
+    if isinstance(p, Conj):
+        return " ∧ ".join(f"({emit_prop(q)})" for q in p.parts)
+    if isinstance(p, Disj):
+        return " ∨ ".join(f"({emit_prop(q)})" for q in p.parts)
+    if isinstance(p, Implies):
+        return f"({emit_prop(p.hyp)}) → ({emit_prop(p.concl)})"
+    if isinstance(p, Not):
+        return f"¬ ({emit_prop(p.inner)})"
+    if isinstance(p, Pointwise):
+        lean = {"nonneg": "Tensor.Nonneg", "positive": "Tensor.Pos"}[p.kind]
+        return f"{lean} {_value(p.over)}"
+    if isinstance(p, ForallIdx):
+        if p._expanded is None or p.ivar is None:
+            raise NoetherError("forall_idx was not expanded during tracing")
+        return f"∀ {p.ivar.name}, {emit_prop(p._expanded)}"
+    raise NoetherError(f"cannot emit proposition {type(p).__name__}")
+
+
+def _value(v) -> str:
+    if isinstance(v, Indexed):
+        return f"({_value(v.array)} {v.index.name})"
+    if isinstance(v, Expr):
+        return emit_expr(v)
+    raise NoetherError(f"unresolved value {v!r} in a proposition")
+
+
+# --------------------------------------------------------------------------
+# Side conditions
+# --------------------------------------------------------------------------
+
+
+def collect_side_conditions(obligation: Obligation) -> tuple[SideCondition, ...]:
+    """Find every partial operation reachable from the obligation.
+
+    Calls are inlined here (and only here) so that a division hidden inside a
+    helper still surfaces as a hypothesis on the theorem rather than quietly
+    inheriting Lean's ``x / 0 = 0``.
+    """
+    root = inline(obligation.func, expand_calls=True)
+    out: list[SideCondition] = []
+    seen: set[str] = set()
+    for node in walk(root):
+        if not isinstance(node, Prim):
+            continue
+        opdef = lookup(node.op)
+        for guard in opdef.guards:
+            arg = node.args[guard.argno]
+            term = emit_expr(arg)
+            pred = guard.lean_pred(f"({term})", arg.ty.rank)
+            if pred in seen:
+                continue
+            seen.add(pred)
+            out.append(
+                SideCondition(
+                    name=f"hdom{len(out)}",
+                    lean=pred,
+                    description=guard.describe(node.op),
+                )
+            )
+    return tuple(out)
+
+
+# --------------------------------------------------------------------------
+# Theorems
+# --------------------------------------------------------------------------
+
+
+def build_theorem(obligation: Obligation) -> LeanTheorem:
+    func = obligation.func
+    side = collect_side_conditions(obligation)
+
+    parts = [binders(func)]
+    for i, hyp in enumerate(obligation.hypotheses):
+        parts.append(f"(hyp{i} : {emit_prop(hyp)})")
+    for sc in side:
+        parts.append(f"({sc.name} : {sc.lean})")
+    binder_text = " ".join(p for p in parts if p)
+
+    concl = emit_prop(obligation.conclusion)
+    statement = f"theorem {obligation.name} {binder_text} :\n{INDENT}{INDENT}{concl}"
+    return LeanTheorem(
+        name=obligation.name,
+        statement=statement,
+        defs=tuple(_kernel_defs(obligation)),
+        side_conditions=side,
+        obligation=obligation,
+    )
+
+
+def _kernel_defs(obligation: Obligation) -> list[str]:
+    """The kernel definitions the statement refers to.
+
+    The obligation's own top-level function is a scaffold that only exists to
+    carry the traced values, so it is not emitted -- its body is inlined into
+    the statement.  Its sub-functions *are* the user's kernels.
+    """
+    out, seen = [], set()
+    for f in obligation.func.all_funcs():
+        if f is obligation.func:
+            continue
+        if f.name in seen:
+            continue
+        seen.add(f.name)
+        out.extend(emit_defs(f))
+    return out
+
+
+HEADER = """import Noether
+
+/-!
+GENERATED BY NOETHER -- DO NOT EDIT.
+
+Regenerate with `noether check`.  Hand-written proofs belong in
+`Noether/Proofs/`, which Noether never overwrites.
+
+Floats in the source program are modelled as real numbers.  These theorems say
+nothing about rounding, overflow, or floating-point summation order.
+-/
+
+open Noether Noether.Tensor
+
+namespace Noether.Generated
+"""
+
+FOOTER = "\nend Noether.Generated\n"
+
+
+def emit_module(
+    theorems: Sequence[LeanTheorem], *, proofs: dict[str, str]
+) -> tuple[str, dict[str, tuple[int, int]]]:
+    """Assemble one Lean module from a group of theorems.
+
+    ``proofs`` maps a theorem name to its tactic block; anything absent gets
+    ``noether_auto``.
+
+    Returns the module text and each theorem's 1-based line span.  Lean reports
+    diagnostics by position, not by declaration name, so without the span an
+    error in one theorem would have to be blamed on every theorem in the file.
+    """
+    chunks: list[str] = [HEADER]
+    emitted: set[str] = set()
+    for thm in theorems:
+        for d in thm.defs:
+            key = d.split("\n", 1)[0]
+            if key not in emitted:
+                emitted.add(key)
+                chunks.append(d + "\n")
+
+    spans: dict[str, tuple[int, int]] = {}
+    for thm in theorems:
+        start = _line_count(chunks) + 1
+        tactic = proofs.get(thm.name, "noether_auto")
+        src = thm.obligation.source
+        doc = [f"/-- `{thm.obligation.property_name}`"]
+        if src:
+            doc.append(f"    Source: {src}")
+        for sc in thm.side_conditions:
+            doc.append(f"    Side condition: {sc.description}")
+        doc.append("-/")
+        chunks.append("\n".join(doc))
+        chunks.append(f"{thm.statement} := by\n{INDENT}{tactic}\n")
+        spans[thm.name] = (start, _line_count(chunks))
+    chunks.append(FOOTER)
+    return "\n".join(chunks), spans
+
+
+def emit_explain_module(thm: LeanTheorem) -> str:
+    """A throwaway module that prints the goal left over after normalisation.
+
+    When ``noether_auto`` fails, Lean's own error is whichever alternative it
+    tried last -- almost never the informative one.  Showing the residual goal
+    instead tells the user *what Noether could not prove*, which is usually
+    enough to spot the missing minus sign.
+    """
+    chunks = [HEADER]
+    for d in thm.defs:
+        chunks.append(d + "\n")
+    stmt = thm.statement.split("\n", 1)
+    head = stmt[0].replace(f"theorem {thm.name}", "example", 1)
+    body = stmt[1] if len(stmt) > 1 else ""
+    chunks.append(
+        f"set_option linter.unusedSimpArgs false in\n{head}\n{body} := by\n"
+        f"{INDENT}intros\n{INDENT}simp only [noether_simp, noether_equiv]\n"
+        f"{INDENT}trace_state\n{INDENT}sorry\n"
+    )
+    chunks.append(FOOTER)
+    return "\n".join(chunks)
+
+
+def _line_count(chunks: Sequence[str]) -> int:
+    """Lines produced so far, given that chunks are joined by newlines."""
+    return sum(c.count("\n") for c in chunks) + max(len(chunks) - 1, 0)

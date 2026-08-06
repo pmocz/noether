@@ -1,0 +1,10 @@
+name = "noether"
+defaultTargets = ["Noether"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+version = "git#v4.22.0"
+
+[[lean_lib]]
+name = "Noether"

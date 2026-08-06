@@ -1,0 +1,389 @@
+"""The property library.
+
+Each property is a small combinator that expands into a proof obligation.  The
+library is therefore just a lookup table, and a user-defined property is an
+object with the same two methods -- no privileged status for the built-ins.
+
+Naming note: the properties are organised the way Noether's theorem organises
+mechanics.  `Equivariant` states a symmetry; `Conserves` states the invariant
+that symmetry implies.  For a periodic finite-volume scheme they are two views
+of the same fact, and both are proved by the same lemma (`Tensor.sum_roll`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import jax.numpy as jnp
+
+from ..errors import SpecError
+from ..typing import ArraySpec, Real
+from . import prop as P
+from .trace import Obligation, build_obligation, opaque
+
+
+def shift(k: int = 1) -> Callable[[Any], Any]:
+    """The cyclic-shift symmetry ``g(x) = roll(x, k)``.
+
+    Use with ``Equivariant(under=shift(1))``.  A symmetry must be a function of
+    one argument, so the shift amount is baked in here rather than passed at the
+    call site.
+    """
+    from ..numpy import roll as _roll
+
+    def g(x):
+        return _roll(x, k)
+
+    g.__name__ = f"shift{k:+d}"
+    return g
+
+
+def reverse() -> Callable[[Any], Any]:
+    """The reflection symmetry ``g(x) = x[::-1]``."""
+
+    def g(x):
+        return jnp.flip(x, axis=0)
+
+    g.__name__ = "reverse"
+    return g
+
+
+class Property:
+    """Base class.  Subclasses expand a kernel into one or more obligations."""
+
+    #: short name used in reports and generated theorem names
+    key: str = "property"
+
+    #: predicates the user declared via ``@prove(..., assume=[...])``.  They
+    #: become hypotheses on every theorem this property generates, and are
+    #: listed in the trust ledger -- an assumption you forgot you made is the
+    #: quickest way to be fooled by a green checkmark.
+    assume: tuple = ()
+
+    def describe(self) -> str:
+        return self.key
+
+    def obligations(
+        self, fn: Callable, specs: Mapping[str, ArraySpec], source: str | None
+    ) -> list[Obligation]:
+        raise NotImplementedError
+
+    # -- helpers ---------------------------------------------------------
+
+    def _apply(
+        self, fn, specs: Mapping[str, ArraySpec], kw: Mapping[str, Any], **overrides
+    ) -> Any:
+        """Call the kernel through a ``jit`` boundary, positionally.
+
+        Positional order matters: it is what makes the generated Lean ``def``
+        carry the user's parameter order rather than whatever order JAX happens
+        to flatten keyword arguments into.
+        """
+        args = [overrides.get(k, kw[k]) for k in specs]
+        return opaque(fn)(*args)
+
+    def _obligation(self, name, build, specs, source, **kwargs) -> Obligation:
+        """Build an obligation, prefixing the user's declared assumptions."""
+        assumptions = self.assume
+
+        def with_assumptions(**kw):
+            hyps, concl = build(**kw)
+            extra = [_eval_assumption(a, kw, self.key) for a in assumptions]
+            return [*extra, *hyps], concl
+
+        return build_obligation(
+            name, self.describe(), with_assumptions, specs, source=source, **kwargs
+        )
+
+    def _check_arg(self, name: str, specs: Mapping[str, ArraySpec]) -> str:
+        if name is None:
+            arrays = [k for k, s in specs.items() if s.shape]
+            if len(arrays) != 1:
+                raise SpecError(
+                    f"{self.key}: which argument? the kernel has array "
+                    f"arguments {arrays}; pass e.g. {self.key}(..., of='u')"
+                )
+            return arrays[0]
+        if name not in specs:
+            raise SpecError(
+                f"{self.key}: {name!r} is not a parameter of the kernel "
+                f"(parameters: {list(specs)})"
+            )
+        return name
+
+
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class Conserves(Property):
+    """``R(f(x)) = R(x)`` -- the reduction ``R`` is invariant under the kernel.
+
+    The canonical use is mass/energy conservation of a finite-volume update
+    with ``R = noether.sum``.
+    """
+
+    reduce: Callable[[Any], Any] = jnp.sum
+    of: str | None = None
+    key: str = "conserves"
+
+    def describe(self):
+        rname = getattr(self.reduce, "__name__", str(self.reduce))
+        return f"conserves {rname}({self.of or 'state'})"
+
+    def obligations(self, fn, specs, source):
+        arg = self._check_arg(self.of, specs)
+        name = f"{fn.__name__}_conserves_{arg}"
+
+        def build(**kw):
+            out = self._apply(fn, specs, kw)
+            return [], P.eq(self.reduce(out), self.reduce(kw[arg]))
+
+        return [
+            self._obligation(
+                name,
+                build,
+                specs,
+                source,
+                note="proved by telescoping (Tensor.sum_roll)",
+            )
+        ]
+
+
+@dataclass
+class Equivariant(Property):
+    """``f(g x) = g (f x)`` -- the kernel commutes with a symmetry ``g``.
+
+    With ``g = roll`` this is discrete translation equivariance, which for a
+    periodic scheme is the symmetry behind conservation.
+    """
+
+    under: Callable[[Any], Any] | None = None
+    in_: str | None = None
+    key: str = "equivariant"
+
+    def describe(self):
+        gname = getattr(self.under, "__name__", "g")
+        return f"equivariant under {gname}({self.in_ or 'state'})"
+
+    def obligations(self, fn, specs, source):
+        if self.under is None:
+            raise SpecError("Equivariant needs `under=` (e.g. under=nth.shift(1))")
+        _require_unary(self.under)
+        arg = self._check_arg(self.in_, specs)
+        g = self.under
+        name = f"{fn.__name__}_equivariant_{arg}"
+
+        def build(**kw):
+            lhs = self._apply(fn, specs, kw, **{arg: g(kw[arg])})
+            rhs = g(self._apply(fn, specs, kw))
+            return [], P.eq(lhs, rhs)
+
+        return [self._obligation(name, build, specs, source)]
+
+
+@dataclass
+class Linear(Property):
+    """``f(a·x + b·y) = a·f(x) + b·f(y)`` in the chosen argument.
+
+    Quantifies over a second array and two scalars, so the obligation's
+    signature is wider than the kernel's.
+    """
+
+    in_: str | None = None
+    key: str = "linear"
+
+    def describe(self):
+        return f"linear in {self.in_ or 'state'}"
+
+    def obligations(self, fn, specs, source):
+        arg = self._check_arg(self.in_, specs)
+        spec = specs[arg]
+        extra = {
+            f"{arg}2": spec,
+            "_alpha": Real[()],
+            "_beta": Real[()],
+        }
+        for k in extra:
+            if k in specs:
+                raise SpecError(
+                    f"Linear needs to introduce a parameter named {k!r}, which "
+                    "already exists; rename the kernel parameter"
+                )
+        wide = {**specs, **extra}
+        name = f"{fn.__name__}_linear_{arg}"
+
+        def build(**kw):
+            a, b = kw["_alpha"], kw["_beta"]
+            x, y = kw[arg], kw[f"{arg}2"]
+            lhs = self._apply(fn, specs, kw, **{arg: a * x + b * y})
+            fx = self._apply(fn, specs, kw, **{arg: x})
+            fy = self._apply(fn, specs, kw, **{arg: y})
+            return [], P.eq(lhs, a * fx + b * fy)
+
+        return [self._obligation(name, build, wide, source)]
+
+
+@dataclass
+class Preserves(Property):
+    """``P(x) → P(f(x))`` for a pointwise predicate on the state.
+
+    ``kind`` is ``"nonneg"`` or ``"positive"``; positivity preservation is the
+    standard sanity property for density and pressure updates.
+    """
+
+    kind: str = "nonneg"
+    of: str | None = None
+    key: str = "preserves"
+
+    def describe(self):
+        return f"preserves {self.kind}({self.of or 'state'})"
+
+    def obligations(self, fn, specs, source):
+        arg = self._check_arg(self.of, specs)
+        pred = {"nonneg": P.nonneg, "positive": P.positive}.get(self.kind)
+        if pred is None:
+            raise SpecError(
+                f"Preserves(kind={self.kind!r}) -- expected 'nonneg' or 'positive'"
+            )
+        name = f"{fn.__name__}_preserves_{self.kind}_{arg}"
+
+        def build(**kw):
+            out = self._apply(fn, specs, kw)
+            return [pred(kw[arg])], pred(out)
+
+        return [self._obligation(name, build, specs, source)]
+
+
+@dataclass
+class MaximumPrinciple(Property):
+    """``min x ≤ f(x)ᵢ ≤ max x`` -- no new extrema, the discrete maximum
+    principle that TVD schemes are designed to satisfy."""
+
+    of: str | None = None
+    key: str = "maximum_principle"
+
+    def describe(self):
+        return f"maximum principle on {self.of or 'state'}"
+
+    def obligations(self, fn, specs, source):
+        arg = self._check_arg(self.of, specs)
+        name = f"{fn.__name__}_maximum_principle_{arg}"
+
+        def build(**kw):
+            x = kw[arg]
+            out = self._apply(fn, specs, kw)
+            lo, hi = jnp.min(x), jnp.max(x)
+            concl = P.forall_idx(
+                out,
+                lambda i: P.and_(
+                    P.le(P.at(out, i), hi),
+                    P.ge(P.at(out, i), lo),
+                ),
+            )
+            return [], concl
+
+        return [self._obligation(name, build, specs, source)]
+
+
+@dataclass
+class Idempotent(Property):
+    """``f(f(x)) = f(x)`` -- limiters, clamps, projections."""
+
+    of: str | None = None
+    key: str = "idempotent"
+
+    def describe(self):
+        return f"idempotent in {self.of or 'state'}"
+
+    def obligations(self, fn, specs, source):
+        arg = self._check_arg(self.of, specs)
+        name = f"{fn.__name__}_idempotent_{arg}"
+
+        def build(**kw):
+            once = self._apply(fn, specs, kw)
+            twice = self._apply(fn, specs, kw, **{arg: once})
+            return [], P.eq(twice, once)
+
+        return [self._obligation(name, build, specs, source)]
+
+
+@dataclass
+class Custom(Property):
+    """An explicit obligation written with the Prop combinators.
+
+    This is the escape hatch that keeps the library from being a closed set:
+    anything the named properties cannot say, you say directly.
+    """
+
+    build: Callable[..., Any] = None
+    name: str = "property"
+    extra_args: Mapping[str, ArraySpec] | None = None
+    key: str = "custom"
+
+    def describe(self):
+        return self.name
+
+    def obligations(self, fn, specs, source):
+        if self.build is None:
+            raise SpecError("Custom needs build=")
+        wide = {**specs, **(self.extra_args or {})}
+
+        def build(**kw):
+            result = self.build(fn, **kw)
+            if isinstance(result, tuple):
+                return result
+            return [], result
+
+        return [self._obligation(f"{fn.__name__}_{self.name}", build, wide, source)]
+
+
+def _require_unary(g: Callable) -> None:
+    """A symmetry must be callable with exactly one argument."""
+    import inspect
+
+    try:
+        sig = inspect.signature(g)
+    except (TypeError, ValueError):  # builtins without introspectable signatures
+        return
+    required = [
+        p
+        for p in sig.parameters.values()
+        if p.default is inspect.Parameter.empty
+        and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    if len(required) > 1:
+        name = getattr(g, "__name__", repr(g))
+        raise SpecError(
+            f"Equivariant(under={name}) needs a function of one argument, but "
+            f"{name} requires {len(required)}. For a cyclic shift use "
+            "`noether.shift(1)`; otherwise wrap it, e.g. "
+            "`under=lambda x: jnp.flip(x, 0)`."
+        )
+
+
+def _eval_assumption(fn: Callable, kw: Mapping[str, Any], key: str) -> P.Prop:
+    """Evaluate one declared assumption against the traced arguments."""
+    import inspect
+
+    try:
+        params = list(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        params = list(kw)
+    missing = [p for p in params if p not in kw]
+    if missing:
+        raise SpecError(
+            f"{key}: assumption {getattr(fn, '__name__', fn)!r} asks for "
+            f"{missing}, which the kernel does not declare (available: "
+            f"{sorted(kw)})"
+        )
+    result = fn(**{p: kw[p] for p in params})
+    if not isinstance(result, P.Prop):
+        raise SpecError(
+            f"{key}: an assumption must return a Noether proposition, got "
+            f"{type(result).__name__}. Python's `>=` on JAX arrays builds an "
+            "array, not a proposition -- use nth.ge(k, 0.0)."
+        )
+    return result

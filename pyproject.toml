@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "noether"
+version = "0.1.0"
+description = "Prove mathematical properties of JAX code through Lean 4"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["jax>=0.6", "numpy>=1.24"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+noether = "noether.cli:main"
+
+[project.entry-points.pytest11]
+noether = "noether.pytest_plugin"
+
+[tool.setuptools.packages.find]
+include = ["noether*"]
+
+[tool.pytest.ini_options]
+markers = ["noether: property proof obligations discharged by Lean"]

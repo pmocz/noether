@@ -1,0 +1,185 @@
+"""IR -> Lean 4 terms.
+
+Two rules govern this module.
+
+1. **Generated Lean must be readable.**  The person who wrote the Python has to
+   be able to check that the theorem says what they meant; a proof of the wrong
+   statement is the failure mode this whole library exists to avoid.  So
+   sub-functions stay sub-functions, ``let`` bindings keep their structure, and
+   nothing is inlined that does not have to be.
+2. **Anything unrepresentable is an error**, never a guess.
+"""
+
+from __future__ import annotations
+
+from ..errors import NoetherError, UnsupportedPrimitive
+from ..ir.core import (
+    BOOL,
+    INT,
+    REAL,
+    Call,
+    Const,
+    Expr,
+    Func,
+    Lit,
+    Prim,
+    Proj,
+    Scan,
+    Tup,
+    Type,
+    Var,
+)
+from ..ir.inline import inline  # re-exported; the transform itself is IR-level
+from ..ir.registry import lookup
+from ..ir.shapes import dim_to_lean
+
+__all__ = [
+    "binders",
+    "emit_def",
+    "emit_defs",
+    "emit_expr",
+    "emit_scan",
+    "inline",
+    "lean_literal",
+    "lean_type",
+]
+
+INDENT = "  "
+
+
+def lean_type(ty: Type) -> str:
+    """Render a Noether type as a Lean type."""
+    if ty.dtype == REAL:
+        if ty.rank == 0:
+            return "ℝ"
+        return f"Tensor [{', '.join(dim_to_lean(d) for d in ty.shape)}]"
+    if ty.dtype == BOOL:
+        if ty.rank == 0:
+            return "Bool"
+        return f"Mask [{', '.join(dim_to_lean(d) for d in ty.shape)}]"
+    if ty.dtype == INT:
+        if ty.rank == 0:
+            return "ℝ"  # integer scalars are modelled as reals, like every scalar
+        raise UnsupportedPrimitive(
+            "integer array",
+            hint="Tensor is real-valued; integer arrays (index maps, masks) "
+            "have no Lean model yet",
+        )
+    raise NoetherError(f"cannot render type {ty}")
+
+
+def lean_literal(value, ty: Type) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    v = float(value)
+    if v != v or v in (float("inf"), float("-inf")):
+        raise NoetherError(
+            f"the literal {value} has no real-number meaning; Noether models "
+            "floats as ℝ, which has no infinities or NaN"
+        )
+    if v.is_integer() and abs(v) < 1e15:
+        text = f"{int(v)}"
+    else:
+        text = repr(v)
+    return f"({text} : ℝ)" if not text.startswith("-") else f"(({text}) : ℝ)"
+
+
+# --------------------------------------------------------------------------
+# Expressions
+# --------------------------------------------------------------------------
+
+
+def emit_expr(e: Expr) -> str:
+    if isinstance(e, Var):
+        return e.name
+    if isinstance(e, Lit):
+        return lean_literal(e.value, e.ty)
+    if isinstance(e, Const):
+        if e.ty.rank == 0:
+            return lean_literal(e.value.item(), e.ty)
+        raise UnsupportedPrimitive(
+            "closed-over constant array",
+            hint=f"{e.name} is a captured array of shape {e.ty}. Pass it as an "
+            "argument instead -- the resulting theorem quantifies over it "
+            "and is strictly stronger.",
+        )
+    if isinstance(e, Prim):
+        opdef = lookup(e.op)
+        return opdef.lean([emit_expr(a) for a in e.args], e.params)
+    if isinstance(e, Call):
+        args = " ".join(emit_expr(a) for a in e.args)
+        return f"({e.func.name} {args})" if args else e.func.name
+    if isinstance(e, Proj):
+        return f"({emit_expr(e.src)}).{e.index + 1}"
+    if isinstance(e, Tup):
+        return "(" + ", ".join(emit_expr(x) for x in e.elts) + ")"
+    if isinstance(e, Scan):
+        return emit_scan(e)
+    raise NoetherError(f"cannot emit {type(e).__name__}")
+
+
+def emit_scan(e: Scan) -> str:
+    """A carry-only scan is ``Noether.iterate``; with per-step inputs it is
+    ``Noether.scan``.  Both come with the induction principle that lifts a
+    one-step invariant to the whole loop."""
+    consts = " ".join(emit_expr(c) for c in e.consts)
+    if e.num_carry != 1:
+        raise UnsupportedPrimitive(
+            "scan with a multi-part carry",
+            hint="model the carry as a single tensor for now",
+        )
+    init = emit_expr(e.init[0])
+    length = dim_to_lean(e.length)
+    if not e.xs:
+        step = f"(fun c => {e.body.name}{' ' + consts if consts else ''} c)"
+        return f"(Noether.iterate {step} {length} {init})"
+    xs = " ".join(emit_expr(x) for x in e.xs)
+    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c x)"
+    return f"(Noether.scan {step} {init} {length} {xs})"
+
+
+# --------------------------------------------------------------------------
+# Definitions
+# --------------------------------------------------------------------------
+
+
+def binders(func: Func) -> str:
+    """Implicit ``{n : ℕ}`` binders for symbolic dimensions, then the value
+    parameters."""
+    parts = []
+    if func.dim_vars:
+        parts.append("{" + " ".join(func.dim_vars) + " : ℕ}")
+    for p in func.params:
+        parts.append(f"({p.name} : {lean_type(p.ty)})")
+    return " ".join(parts)
+
+
+def emit_def(func: Func) -> str:
+    """Emit one Lean definition.
+
+    Tagged ``@[noether_simp]`` so that ``noether_auto`` unfolds the kernel
+    without the emitter having to write a proof script.  ``noncomputable``
+    because Mathlib's ``ℝ`` is.
+    """
+    head = f"@[noether_simp] noncomputable def {func.name} {binders(func)} :"
+    lines = [f"{head} {lean_type(func.ty)} :="]
+    for b in func.body:
+        lines.append(
+            f"{INDENT}let {b.var.name} : {lean_type(b.var.ty)} := {emit_expr(b.value)}"
+        )
+    lines.append(f"{INDENT}{emit_expr(func.result)}")
+    return "\n".join(lines)
+
+
+def emit_defs(func: Func) -> list[str]:
+    """Every definition ``func`` needs, callees first, deduplicated by name."""
+    out, seen = [], set()
+    for f in func.all_funcs():
+        if f.name in seen:
+            continue
+        seen.add(f.name)
+        out.append(emit_def(f))
+    return out
+
+
+# Re-exported for the backend's convenience; the transform itself is IR-level.

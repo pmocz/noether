@@ -1,0 +1,70 @@
+import Noether.Lemmas.Sum
+
+/-!
+# Scans and time loops
+
+`lax.scan` is modelled as a left fold.  The point of this file is
+`iterate_invariant` / `scan_invariant`: an invariant proved for **one** step
+lifts to the whole loop by induction.
+
+This is what makes the library useful for PDE code.  Proving that a
+finite-volume update conserves mass is one `simp` call; proving that a
+thousand-step time loop conserves mass is then `exact iterate_invariant
+step_conserves rfl` -- no extra work, and no dependence on the step count.
+-/
+
+namespace Noether
+
+variable {C X : Type}
+
+/-- `iterate f n c` applies `f` to `c` exactly `n` times.  This is what a
+carry-only `lax.scan` (a time loop with no per-step inputs) lowers to. -/
+def iterate (f : C → C) : ℕ → C → C
+  | 0, c => c
+  | (n + 1), c => f (iterate f n c)
+
+@[simp] theorem iterate_zero (f : C → C) (c : C) : iterate f 0 c = c := rfl
+
+@[simp] theorem iterate_succ (f : C → C) (n : ℕ) (c : C) :
+    iterate f (n + 1) c = f (iterate f n c) := rfl
+
+/-- **Loop invariance.**  If `P` survives one step, it survives `n` steps. -/
+theorem iterate_invariant {P : C → Prop} {f : C → C} (hstep : ∀ c, P c → P (f c))
+    {init : C} (h₀ : P init) : ∀ n, P (iterate f n init) := by
+  intro n
+  induction n with
+  | zero => exact h₀
+  | succ m ih => exact hstep _ ih
+
+/-- A quantity preserved by one step is preserved by the loop. -/
+theorem iterate_preserves {α : Type} {g : C → α} {f : C → C}
+    (hstep : ∀ c, g (f c) = g c) (init : C) : ∀ n, g (iterate f n init) = g init := by
+  intro n
+  induction n with
+  | zero => rfl
+  | succ m ih => rw [iterate_succ, hstep, ih]
+
+/-- A scan with per-step inputs `xs : Fin L → X`. -/
+def scan (f : C → X → C) (init : C) : (L : ℕ) → (Fin L → X) → C
+  | 0, _ => init
+  | (m + 1), xs => f (scan f init m fun i => xs i.castSucc) (xs (Fin.last m))
+
+@[simp] theorem scan_zero (f : C → X → C) (init : C) (xs : Fin 0 → X) :
+    scan f init 0 xs = init := rfl
+
+theorem scan_invariant {P : C → Prop} {f : C → X → C} (hstep : ∀ c x, P c → P (f c x))
+    {init : C} (h₀ : P init) : ∀ (L : ℕ) (xs : Fin L → X), P (scan f init L xs) := by
+  intro L
+  induction L with
+  | zero => intro _; exact h₀
+  | succ m ih => intro xs; exact hstep _ _ (ih _)
+
+theorem scan_preserves {α : Type} {g : C → α} {f : C → X → C}
+    (hstep : ∀ c x, g (f c x) = g c) (init : C) :
+    ∀ (L : ℕ) (xs : Fin L → X), g (scan f init L xs) = g init := by
+  intro L
+  induction L with
+  | zero => intro _; rfl
+  | succ m ih => intro xs; rw [scan, hstep, ih]
+
+end Noether

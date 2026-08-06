@@ -1,0 +1,96 @@
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Packaging / distribution
+build/
+dist/
+sdist/
+wheels/
+*.egg
+*.egg-info/
+.eggs/
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# Testing and coverage
+.pytest_cache/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+
+# Type checkers and linters
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Docs
+docs/_build/
+site/
+
+# ---------------------------------------------------------------------------
+# Lean
+# ---------------------------------------------------------------------------
+# Build output and the vendored Mathlib checkout.  `lean/lean-toolchain` and
+# `lean/lake-manifest.json` are deliberately NOT ignored: they pin the compiler
+# and the Mathlib revision that the proof cache keys on, so a proof that passed
+# has to be reproducible from a fresh checkout.
+.lake/
+*.olean
+*.ilean
+*.trace
+
+# Scratch module the driver writes while explaining a failed obligation.  It is
+# deleted on the way out; ignored so a crashed run leaves no residue behind.
+lean/Noether/Generated/_Explain.lean
+
+# Tracked on purpose, do not add:
+#   lean/Noether/Generated/  -- generated statements, committed so that proof
+#                               obligations show up in review diffs
+#   lean/Noether/Proofs/     -- hand-written proofs; never regenerated
+
+# ---------------------------------------------------------------------------
+# Noether
+# ---------------------------------------------------------------------------
+# Content-addressed proof cache: machine-local, cheap to rebuild, and keyed on
+# the toolchain, so sharing it across machines would be wrong anyway.
+.noether/
+
+# ---------------------------------------------------------------------------
+# Editors, tooling, OS
+# ---------------------------------------------------------------------------
+.claude
+
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
