@@ -92,6 +92,37 @@ macro "noether_positive" : tactic =>
 macro "noether_pos" : tactic =>
   `(tactic| first | (noether_nonneg; done) | (noether_positive; done))
 
+/-- Case-split a pointwise goal down to linear and nonlinear arithmetic.
+
+What `jnp.where`, `abs`, `min`, `max` and `sign` lower to is piecewise: `select` over a `cmp₂`
+mask is an `if`, and `|x|`, `min`, `max` and `Real.sign` unfold to `if`s too. Descending to one
+index (`ext i` for a tensor equality), unfolding all of them and splitting every `if` leaves
+branches whose hypotheses fix every sign, which `linarith` or `nlinarith` closes. This is what
+proves a slope limiter's TVD region. A conjunction splits first, so each half meets the
+arithmetic alone. -/
+macro "noether_split" : tactic =>
+  `(tactic|
+    (intros
+     try (ext i)
+     try simp only [noether_simp, Tensor.select_apply, Tensor.cmp₂, Tensor.mul_apply,
+       Tensor.add_apply, Tensor.sub_apply, Tensor.div_apply, Tensor.neg_apply, Tensor.map_apply,
+       Tensor.map₂_apply, Tensor.replicate_apply, decide_eq_true_eq, Real.sign] at *
+     split_ifs at * <;> (repeat' apply And.intro) <;>
+       first
+         | rfl
+         | (linarith; done)
+         -- the symmetries: what is left is a reordering, or a sign moved through
+         | (ring1; done)
+         | (simp only [mul_comm, add_comm, min_comm, max_comm, abs_neg, ← neg_add, neg_mul,
+              mul_neg, neg_neg, mul_one, one_mul, mul_zero, zero_mul, neg_zero, div_neg,
+              neg_div]; done)
+         | (simp only [← neg_add, abs_neg, neg_mul, mul_neg, neg_neg, div_neg, neg_div]; ring1; done)
+         | (nlinarith; done)
+         -- only then the second stage: `abs`, `min` and `max` as `if`s, split again
+         | (simp only [abs_eq_max_neg, max_def, min_def] at *
+            split_ifs at * <;>
+              (first | rfl | (linarith; done) | (nlinarith; done) | (ring_nf; done)))))
+
 /-- Tier-1 proof automation for generated obligations. -/
 macro "noether_auto" : tactic =>
   `(tactic|
@@ -117,6 +148,8 @@ macro "noether_auto" : tactic =>
        | (intro i; simp [noether_simp]
           first | (linarith; done) | (positivity; done) | (ring1; done))
        -- time loops
-       | (noether_loop; done))))
+       | (noether_loop; done)
+       -- piecewise pointwise goals: limiters, clamps, `jnp.where`
+       | (noether_split; done))))
 
 end Noether

@@ -14,21 +14,9 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
-@[noether_simp] noncomputable def wrong_sign {n : ℕ} (u : Tensor [n]) (lam : ℝ) : Tensor [n] :=
-  let t0 : Tensor [n] := (Tensor.map (fun x => x ^ (2 : ℕ)) u)
-  let t1 : Tensor [n] := ((Tensor.replicate (0.5 : ℝ)) * t0)
-  let t2 : Tensor [n] := (Tensor.roll t1 (1 : ℤ))
-  let t3 : Tensor [n] := (t1 + t2)
-  let t4 : Tensor [n] := ((Tensor.replicate lam) * t3)
-  let t5 : Tensor [n] := (u - t4)
-  t5
-
-/-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/broken.py:29
--/
-theorem wrong_sign_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
-    (Tensor.sum (wrong_sign u lam)) = (Tensor.sum u) := by
-  noether_auto
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
 
 
 end Noether.Generated

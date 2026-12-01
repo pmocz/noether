@@ -142,6 +142,8 @@ def _elementwise_binary(
     else:
 
         def lean(args, params, _fn=lean_fn):
+            if params.get("_scalar"):
+                return f"({_fn} {args[0]} {args[1]})"
             return f"(Tensor.map₂ {_fn} {args[0]} {args[1]})"
 
     return register(OpDef(name, "elementwise", _same_shape, np_fn, lean, tuple(guards)))
@@ -151,6 +153,8 @@ def _elementwise_unary(name: str, np_fn: Impl, lean_body: str) -> OpDef:
     """``lean_body`` is a Lean function ``ℝ → ℝ`` applied pointwise."""
 
     def lean(args, params, _b=lean_body):
+        if params.get("_scalar"):
+            return f"({_b} {args[0]})"
         return f"(Tensor.map {_b} {args[0]})"
 
     return register(OpDef(name, "elementwise", _unary, np_fn, lean))
@@ -167,12 +171,14 @@ _elementwise_binary("pow", np.power, lean_fn="(· ^ ·)")
 _elementwise_unary("neg", np.negative, "(fun x => -x)")
 _elementwise_unary("abs", np.abs, "abs")
 _elementwise_unary("exp", np.exp, "Real.exp")
+# exp(x) - 1 without the cancellation; over the reals the two are the same function.
+_elementwise_unary("expm1", np.expm1, "(fun x => Real.exp x - 1)")
 _elementwise_unary("log", np.log, "Real.log")
 _elementwise_unary("sqrt", np.sqrt, "Real.sqrt")
 _elementwise_unary("sin", np.sin, "Real.sin")
 _elementwise_unary("cos", np.cos, "Real.cos")
 _elementwise_unary("tanh", np.tanh, "Real.tanh")
-_elementwise_unary("sign", np.sign, "SignType.sign")
+_elementwise_unary("sign", np.sign, "Real.sign")
 
 # ``log``/``sqrt`` are total in Lean with junk values off-domain; record the
 # domain condition so the ledger can report it.
@@ -221,26 +227,47 @@ register(
 # Comparison and selection
 # --------------------------------------------------------------------------
 
+def _comparison(op: str):
+    def lean(args, params):
+        if params.get("_scalar"):
+            return f"(decide ({args[0]} {op} {args[1]}))"
+        return f"(Tensor.cmp₂ (· {op} ·) {args[0]} {args[1]})"
+
+    return lean
+
+
 for _cmp, _np, _lean in [
     ("lt", np.less, "<"),
     ("le", np.less_equal, "≤"),
     ("gt", np.greater, ">"),
     ("ge", np.greater_equal, "≥"),
     ("eq", np.equal, "="),
+    ("ne", np.not_equal, "≠"),
 ]:
-    register(
-        OpDef(
-            _cmp,
-            "logical",
-            _same_shape_bool,
-            _np,
-            (
-                lambda op: (
-                    lambda args, params: f"(Tensor.cmp₂ (· {op} ·) {args[0]} {args[1]})"
-                )
-            )(_lean),
-        )
+    register(OpDef(_cmp, "logical", _same_shape_bool, _np, _comparison(_lean)))
+
+
+def _connective(bool_op: str, tensor_fn: str):
+    def lean(args, params):
+        if params.get("_scalar"):
+            return f"({args[0]} {bool_op} {args[1]})"
+        return f"(Tensor.{tensor_fn} {args[0]} {args[1]})"
+
+    return lean
+
+
+register(OpDef("and", "logical", _same_shape_bool, np.logical_and, _connective("&&", "mand")))
+register(OpDef("or", "logical", _same_shape_bool, np.logical_or, _connective("||", "mor")))
+register(
+    OpDef(
+        "is_finite",
+        "logical",
+        _same_shape_bool,
+        np.isfinite,
+        lambda args, params: "true" if params.get("_scalar") else f"(Tensor.allTrue {args[0]})",
+        note="every real is finite: in the ℝ model `jnp.isfinite` is constantly true",
     )
+)
 
 
 def _select_impl(pred, on_false, on_true):
@@ -257,7 +284,11 @@ register(
         "logical",
         _select_shape,
         _select_impl,
-        lambda args, params: f"(Tensor.select {args[0]} {args[2]} {args[1]})",
+        lambda args, params: (
+            f"(if {args[0]} then {args[2]} else {args[1]})"
+            if params.get("_scalar")
+            else f"(Tensor.select {args[0]} {args[2]} {args[1]})"
+        ),
         note="JAX's select_n orders branches false-first; Lean's Tensor.select is "
         "true-first, so the emitter swaps them.",
     )
@@ -283,7 +314,11 @@ register(
         "structural",
         _replicate_shape,
         _replicate_impl,
-        lambda args, params: f"(Tensor.replicate {args[0]})",
+        lambda args, params: (
+            f"(Tensor.replicateMask {args[0]})"
+            if params.get("_arg_dtypes", (None,))[0] == BOOL
+            else f"(Tensor.replicate {args[0]})"
+        ),
         note="broadcast of a scalar to a full shape; the shape is recovered from "
         "the Lean expected type",
     )

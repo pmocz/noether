@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def wrong_shift {n : ℕ} (u : Tensor [n]) (c : ℝ) : Tensor [n] :=
   let t0 : Tensor [n] := ((Tensor.replicate c) * u)
   let t1 : Tensor [n] := (Tensor.roll t0 (2 : ℤ))
@@ -22,7 +26,7 @@ namespace Noether.Generated
   t3
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/broken.py:39
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py:38
 -/
 theorem wrong_shift_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (Tensor.sum (wrong_shift u c)) = (Tensor.sum u) := by

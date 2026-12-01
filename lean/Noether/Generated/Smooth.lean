@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def smooth {n : ℕ} (u : Tensor [n]) (k : ℝ) : Tensor [n] :=
   let t0 : ℝ := ((2 : ℝ) * k)
   let t1 : ℝ := ((1 : ℝ) - t0)
@@ -27,28 +31,28 @@ namespace Noether.Generated
   t8
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/heat_smoother/smoother.py:21
+    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
 -/
 theorem smooth_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (Tensor.sum (smooth u k)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `linear in u`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/heat_smoother/smoother.py:21
+    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
 -/
 theorem smooth_linear_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (smooth (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) k) = (((Tensor.replicate _alpha) * (smooth u k)) + ((Tensor.replicate _beta) * (smooth u2 k))) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/heat_smoother/smoother.py:21
+    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
 -/
 theorem smooth_equivariant_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (smooth (Tensor.roll u (1 : ℤ)) k) = (Tensor.roll (smooth u k) (1 : ℤ)) := by
   noether_auto
 
 /-- `preserves nonneg(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/heat_smoother/smoother.py:21
+    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
 -/
 theorem smooth_preserves_nonneg_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) (hyp2 : Tensor.Nonneg u) :
     Tensor.Nonneg (smooth u k) := by

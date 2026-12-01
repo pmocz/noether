@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def simulate_body {n : ℕ} (x0 : ℝ) (x1 : Tensor [n]) : Tensor [n] :=
   let t0 : Tensor [n] := (Tensor.map (fun x => x ^ (2 : ℕ)) x1)
   let t1 : Tensor [n] := ((Tensor.replicate (0.5 : ℝ)) * t0)
@@ -28,7 +32,7 @@ namespace Noether.Generated
   t0
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/timeloop.py:29
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/timeloop.py:27
 -/
 theorem simulate_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (Tensor.sum (simulate u lam)) = (Tensor.sum u) := by

@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def diffuse {n : ℕ} (u : Tensor [n]) (k : ℝ) : Tensor [n] :=
   let t0 : Tensor [n] := (Tensor.roll u (1 : ℤ))
   let t1 : Tensor [n] := (u - t0)
@@ -24,7 +28,7 @@ namespace Noether.Generated
   t5
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:50
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:65
 -/
 theorem diffuse_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) :
     (Tensor.sum (diffuse u k)) = (Tensor.sum u) := by

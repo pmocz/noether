@@ -72,10 +72,14 @@ def lean_literal(value, ty: Type) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     v = float(value)
-    if v != v or v in (float("inf"), float("-inf")):
+    if v != v:
+        # NaN is no real number. `Noether.nan` is an opaque real, so a theorem proved with it
+        # holds whatever value it stands for: no proof can rely on what NaN is.
+        return "Noether.nan"
+    if v in (float("inf"), float("-inf")):
         raise NoetherError(
             f"the literal {value} has no real-number meaning; Noether models "
-            "floats as ℝ, which has no infinities or NaN"
+            "floats as ℝ, which has no infinities"
         )
     if v.is_integer() and abs(v) < 1e15:
         text = f"{int(v)}"
@@ -105,7 +109,13 @@ def emit_expr(e: Expr) -> str:
         )
     if isinstance(e, Prim):
         opdef = lookup(e.op)
-        return opdef.lean([emit_expr(a) for a in e.args], e.params)
+        # A rank-0 elementwise op acts on a real, not a tensor: `(-dt)`, not `Tensor.map`.
+        params = {
+            **e.params,
+            "_scalar": e.ty.rank == 0,
+            "_arg_dtypes": tuple(a.ty.dtype for a in e.args),
+        }
+        return opdef.lean([emit_expr(a) for a in e.args], params)
     if isinstance(e, Call):
         args = " ".join(emit_expr(a) for a in e.args)
         return f"({e.func.name} {args})" if args else e.func.name

@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def advect {n : ℕ} (u : Tensor [n]) (c : ℝ) : Tensor [n] :=
   let t0 : Tensor [n] := ((Tensor.replicate c) * u)
   let t1 : Tensor [n] := (Tensor.roll t0 (1 : ℤ))
@@ -22,21 +26,21 @@ namespace Noether.Generated
   t3
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:29
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
 -/
 theorem advect_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (Tensor.sum (advect u c)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:29
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
 -/
 theorem advect_equivariant_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (advect (Tensor.roll u (1 : ℤ)) c) = (Tensor.roll (advect u c) (1 : ℤ)) := by
   noether_auto
 
 /-- `linear in u`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:29
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
 -/
 theorem advect_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) :
     (advect (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) = (((Tensor.replicate _alpha) * (advect u c)) + ((Tensor.replicate _beta) * (advect u2 c))) := by

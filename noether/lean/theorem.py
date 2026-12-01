@@ -28,7 +28,7 @@ from ..spec.prop import (
     Prop,
 )
 from ..spec.trace import Obligation
-from .emit import INDENT, binders, emit_defs, emit_expr, inline
+from .emit import INDENT, binders, emit_defs, emit_expr, inline, lean_type
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,13 @@ def emit_prop(p: Prop) -> str:
 
 def _value(v) -> str:
     if isinstance(v, Indexed):
-        return f"({_value(v.array)} {v.index.name})"
+        # Ascribe the tensor type: applied to an index, `a * b - c` gives Lean no way to know
+        # the arithmetic is a `Tensor`'s before it needs a function.
+        array = v.array
+        typed = getattr(array, "ty", None)
+        if isinstance(array, Expr) and typed is not None and getattr(typed, "shape", None):
+            return f"(({_value(array)} : {lean_type(typed)}) {v.index.name})"
+        return f"({_value(array)} {v.index.name})"
     if isinstance(v, Expr):
         return emit_expr(v)
     raise NoetherError(f"unresolved value {v!r} in a proposition")
@@ -109,6 +115,8 @@ def collect_side_conditions(obligation: Obligation) -> tuple[SideCondition, ...]
         for guard in opdef.guards:
             arg = node.args[guard.argno]
             term = emit_expr(arg)
+            if arg.ty.rank > 0:
+                term = f"{term} : {lean_type(arg.ty)}"  # applied to `i`, as in `_value`
             pred = guard.lean_pred(f"({term})", arg.ty.rank)
             if pred in seen:
                 continue
@@ -183,6 +191,10 @@ nothing about rounding, overflow, or floating-point summation order.
 open Noether Noether.Tensor
 
 namespace Noether.Generated
+
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
 """
 
 FOOTER = "\nend Noether.Generated\n"

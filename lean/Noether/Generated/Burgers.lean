@@ -14,6 +14,10 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
+-- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
+-- five times Lean's default budget.
+set_option maxHeartbeats 1000000
+
 @[noether_simp] noncomputable def burgers {n : ℕ} (u : Tensor [n]) (lam : ℝ) : Tensor [n] :=
   let t0 : Tensor [n] := (Tensor.map (fun x => x ^ (2 : ℕ)) u)
   let t1 : Tensor [n] := ((Tensor.replicate (0.5 : ℝ)) * t0)
@@ -24,14 +28,14 @@ namespace Noether.Generated
   t5
 
 /-- `conserves sum(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:40
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:50
 -/
 theorem burgers_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (Tensor.sum (burgers u lam)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /home/pmocz/Dropbox/NoetherProject/noether2/examples/finite_volume/advection.py:40
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:50
 -/
 theorem burgers_equivariant_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (burgers (Tensor.roll u (1 : ℤ)) lam) = (Tensor.roll (burgers u lam) (1 : ℤ)) := by

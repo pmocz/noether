@@ -3,6 +3,7 @@ import Mathlib.Algebra.BigOperators.Fin
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Order.ConditionallyCompleteLattice.Finset
+import Mathlib.Data.Real.Sign
 
 /-!
 # Tensors
@@ -19,6 +20,10 @@ condition as an explicit hypothesis on the generated theorem.  See
 -/
 
 namespace Noether
+
+/-- What a NaN literal in the program stands for. NaN is no real number, so this is an opaque
+real: a theorem that mentions it holds for every value it could take. -/
+opaque nan : ℝ
 
 /-- A real tensor of shape `s`. -/
 def Tensor (s : Shape) : Type := Idx s → ℝ
@@ -80,6 +85,23 @@ def Mask (s : Shape) : Type := Idx s → Bool
 /-- Pointwise comparison producing a mask. -/
 def cmp₂ (r : ℝ → ℝ → Prop) [DecidableRel r] (a b : Tensor s) : Mask s :=
   fun i => decide (r (a i) (b i))
+
+/-- Pointwise conjunction and disjunction of masks. -/
+def mand (a b : Mask s) : Mask s := fun i => a i && b i
+def mor (a b : Mask s) : Mask s := fun i => a i || b i
+
+/-- `jnp.isfinite` in the real model, where every value is finite. -/
+def allTrue (_t : Tensor s) : Mask s := fun _ => true
+
+/-- A scalar Bool broadcast to a mask: what `isclose` of two constants becomes under `where`. -/
+def replicateMask (b : Bool) : Mask s := fun _ => b
+
+@[simp] theorem replicateMask_apply (b : Bool) (i : Idx s) : (replicateMask b : Mask s) i = b := rfl
+@[simp] theorem mand_apply (a b : Mask s) (i) : mand a b i = (a i && b i) := rfl
+@[simp] theorem mor_apply (a b : Mask s) (i) : mor a b i = (a i || b i) := rfl
+@[simp] theorem allTrue_apply (t : Tensor s) (i) : allTrue t i = true := rfl
+@[simp] theorem cmp₂_apply (r : ℝ → ℝ → Prop) [DecidableRel r] (a b : Tensor s) (i) :
+    cmp₂ r a b i = decide (r (a i) (b i)) := rfl
 
 /-- `select m a b` takes from `a` where the mask holds, from `b` otherwise. -/
 def select (m : Mask s) (a b : Tensor s) : Tensor s := fun i => if m i then a i else b i

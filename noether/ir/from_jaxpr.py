@@ -147,6 +147,7 @@ _DIRECT = {
     "neg": "neg",
     "abs": "abs",
     "exp": "exp",
+    "expm1": "expm1",
     "log": "log",
     "sqrt": "sqrt",
     "sin": "sin",
@@ -161,6 +162,10 @@ _DIRECT = {
     "gt": "gt",
     "ge": "ge",
     "eq": "eq",
+    "ne": "ne",
+    "and": "and",
+    "or": "or",
+    "is_finite": "is_finite",
     "add_any": "add",
 }
 
@@ -324,6 +329,8 @@ def _lower_dot(ctx, eqn, args):
 
 @handler(
     "pjit",
+    # JAX 0.7 renamed `pjit` to `jit`; `jnp.where`, `jnp.sign` and friends lower through it.
+    "jit",
     "closed_call",
     "core_call",
     "custom_jvp_call",
@@ -428,9 +435,19 @@ def _lower_scan(ctx, eqn, args):
 # --------------------------------------------------------------------------
 
 
+#: Names a generated definition must not bind: a parameter called `min` (as `jnp.clip`'s is)
+#: would capture the `min` the emitter writes for `lax.min`, and keywords do not parse.
+_RESERVED = frozenset(
+    "min max abs exp log sqrt sin cos tanh sign sum prod mean map select replicate "
+    "fun let in if then else do by at with match have show from Type Prop "
+    "Tensor Mask Idx".split()
+)
+
+
 def _lean_name(s: str) -> str:
     out = "".join(c if c.isalnum() or c == "_" else "_" for c in s)
-    return out if out and not out[0].isdigit() else f"f_{out}"
+    out = out if out and not out[0].isdigit() else f"f_{out}"
+    return f"{out}_" if out in _RESERVED else out
 
 
 def lower_closed_jaxpr(
