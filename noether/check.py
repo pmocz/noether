@@ -20,7 +20,7 @@ from .lean.theorem import (
 from .report import Result, Status
 
 #: Bump when `noether_auto` changes, so cached passes are re-verified.
-TACTIC_VERSION = "1"
+TACTIC_VERSION = "2"
 
 
 @dataclass
@@ -72,12 +72,18 @@ class Checker:
 
         theorems = [build_theorem(o) for o in obligations]
         manual = self.project.read_proofs(module)
+        # A stub nobody has touched proves nothing, so the tactic gets another try: it may have
+        # learned to since the stub was written.
+        bodies = self.project.read_proof_bodies(module)
+        untouched = {name for name, body in bodies.items() if body.strip() == "sorry"}
 
         auto: list[LeanTheorem] = []
         hand: list[LeanTheorem] = []
         results: list[Result] = []
         for thm in theorems:
-            if thm.name in manual and manual[thm.name] == thm.statement_hash:
+            if thm.name in untouched and manual.get(thm.name) == thm.statement_hash:
+                auto.append(thm)
+            elif thm.name in manual and manual[thm.name] == thm.statement_hash:
                 hand.append(thm)
             elif thm.name in manual:
                 detail = (

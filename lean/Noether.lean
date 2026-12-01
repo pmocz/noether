@@ -5,6 +5,7 @@ import Noether.Lemmas.Positivity
 import Noether.Scan
 import Noether.Tactic.Attr
 import Noether.Tactic.Auto
+import Noether.Tactic.Deriv
 
 /-!
 # Noether

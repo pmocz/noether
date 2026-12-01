@@ -20,7 +20,9 @@ from ..spec.prop import (
     Compare,
     Conj,
     Disj,
+    Exact,
     ForallIdx,
+    HasDeriv,
     Implies,
     Indexed,
     Not,
@@ -28,6 +30,7 @@ from ..spec.prop import (
     Prop,
 )
 from ..spec.trace import Obligation
+from ..ir.from_jaxpr import _lean_name as lean_param
 from .emit import INDENT, binders, emit_defs, emit_expr, inline, lean_type
 
 
@@ -72,6 +75,11 @@ def emit_prop(p: Prop) -> str:
     if isinstance(p, Pointwise):
         lean = {"nonneg": "Tensor.Nonneg", "positive": "Tensor.Pos"}[p.kind]
         return f"{lean} {_value(p.over)}"
+    if isinstance(p, HasDeriv):
+        # The binder shadows the theorem's parameter of the same name: the function varies it
+        # alone, and the trailing name is the theorem's, the point of the derivative.
+        w = lean_param(p.wrt)
+        return f"HasDerivAt (fun {w} : ℝ => {_value(p.value)}) ({_value(p.deriv)}) {w}"
     if isinstance(p, ForallIdx):
         if p._expanded is None or p.ivar is None:
             raise NoetherError("forall_idx was not expanded during tracing")
@@ -80,6 +88,8 @@ def emit_prop(p: Prop) -> str:
 
 
 def _value(v) -> str:
+    if isinstance(v, Exact):
+        return f"({v.num} : ℝ)" if v.den == 1 else f"(({v.num} : ℝ) / {v.den})"
     if isinstance(v, Indexed):
         # Ascribe the tensor type: applied to an index, `a * b - c` gives Lean no way to know
         # the arithmetic is a `Tensor`'s before it needs a function.
@@ -138,6 +148,7 @@ def collect_side_conditions(obligation: Obligation) -> tuple[SideCondition, ...]
 
 def build_theorem(obligation: Obligation) -> LeanTheorem:
     func = obligation.func
+    _check_derivatives(obligation)
     side = collect_side_conditions(obligation)
 
     parts = [binders(func)]
@@ -156,6 +167,38 @@ def build_theorem(obligation: Obligation) -> LeanTheorem:
         side_conditions=side,
         obligation=obligation,
     )
+
+
+def _check_derivatives(obligation: Obligation) -> None:
+    from ..spec.prop import walk as walk_prop
+
+    for p in walk_prop(obligation.conclusion):
+        if not isinstance(p, HasDeriv):
+            continue
+        spec = obligation.specs.get(p.wrt)
+        if spec is None:
+            raise NoetherError(
+                f"{obligation.name}: has_deriv names {p.wrt!r}, which is not a parameter "
+                f"(parameters: {list(obligation.specs)})"
+            )
+        if spec.shape:
+            raise NoetherError(
+                f"{obligation.name}: has_deriv differentiates in {p.wrt!r}, which has shape "
+                f"{spec.shape}; it needs a rank-0 parameter"
+            )
+        for v in (p.value, p.deriv):
+            if getattr(v, "ty", None) is not None and v.ty.rank:
+                raise NoetherError(
+                    f"{obligation.name}: has_deriv needs rank-0 values; trace the kernel "
+                    "at shape () for a pointwise derivative"
+                )
+
+
+def default_tactic(thm: LeanTheorem) -> str:
+    """``noether_deriv`` for a derivative claim, ``noether_auto`` for everything else."""
+    if isinstance(thm.obligation.conclusion, HasDeriv):
+        return "noether_deriv"
+    return "noether_auto"
 
 
 def _kernel_defs(obligation: Obligation) -> list[str]:
@@ -224,7 +267,7 @@ def emit_module(
     spans: dict[str, tuple[int, int]] = {}
     for thm in theorems:
         start = _line_count(chunks) + 1
-        tactic = proofs.get(thm.name, "noether_auto")
+        tactic = proofs.get(thm.name) or default_tactic(thm)
         src = thm.obligation.source
         doc = [f"/-- `{thm.obligation.property_name}`"]
         if src:

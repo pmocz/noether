@@ -209,6 +209,8 @@ def _integer_pow_lean(args, params) -> str:
     # non-negative literal exponent is overwhelmingly the common case.
     y = int(params["y"])
     exp = f"({y} : ℕ)" if y >= 0 else f"({y} : ℤ)"
+    if params.get("_scalar"):
+        return f"({args[0]} ^ {exp})"
     return f"(Tensor.map (fun x => x ^ {exp}) {args[0]})"
 
 

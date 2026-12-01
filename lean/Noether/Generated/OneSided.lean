@@ -18,5 +18,17 @@ namespace Noether.Generated
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
 
+@[noether_simp] noncomputable def one_sided {n : ℕ} (u : Tensor [n]) (c : ℝ) : Tensor [n] :=
+  let t0 : Tensor [n] := ((Tensor.replicate c) * u)
+  let t1 : Tensor [n] := (u - t0)
+  t1
+
+/-- `conserves sum(u)`
+    Source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py:17
+-/
+theorem one_sided_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
+    (Tensor.sum (one_sided u c)) = (Tensor.sum u) := by
+  noether_auto
+
 
 end Noether.Generated

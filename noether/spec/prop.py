@@ -128,6 +128,26 @@ class ForallIdx(Prop):
         )
 
 
+@dataclass(frozen=True)
+class HasDeriv(Prop):
+    """``value``, as a function of the scalar parameter ``wrt``, has derivative ``deriv`` there.
+
+    Both values are rank 0. Lean states it as ``HasDerivAt (fun wrt => value) deriv wrt``, with
+    every other parameter held fixed.
+    """
+
+    value: Any
+    wrt: str
+    deriv: Any
+
+    def leaves(self):
+        yield self.value
+        yield self.deriv
+
+    def map_leaves(self, fn):
+        return HasDeriv(fn(self.value), self.wrt, fn(self.deriv))
+
+
 # --------------------------------------------------------------------------
 # The user-facing constructors
 # --------------------------------------------------------------------------
@@ -187,6 +207,32 @@ def forall_idx(over, body: Callable[[Any], Prop]) -> Prop:
     Inside ``body``, index the array with ``nth.at(arr, i)``.
     """
     return ForallIdx(over, body)
+
+
+@dataclass(frozen=True)
+class Exact:
+    """An exact rational in a proposition, emitted as ``(num/den : ℝ)`` rather than traced as a
+    double: ``eq(gamma, exact(5, 3))`` says gamma is 5/3, which no float literal does."""
+
+    num: int
+    den: int = 1
+
+
+def exact(num, den: int = 1) -> Exact:
+    """The rational ``num/den``; ``num`` may also be a ``fractions.Fraction``."""
+    from fractions import Fraction
+
+    q = Fraction(num) / den
+    return Exact(q.numerator, q.denominator)
+
+
+def has_deriv(value, wrt: str, equals) -> Prop:
+    """``value`` has derivative ``equals`` in the kernel parameter named ``wrt``, the others
+    held fixed: ``HasDerivAt (fun wrt => value) equals wrt``. ``wrt`` must be a rank-0
+    parameter, and both values rank 0."""
+    if not isinstance(wrt, str):
+        raise SpecError("has_deriv takes the parameter's name, e.g. has_deriv(e, 't', c)")
+    return HasDeriv(value, wrt, equals)
 
 
 def nonneg(arr) -> Prop:

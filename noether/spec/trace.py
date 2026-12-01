@@ -25,6 +25,8 @@ from ..typing import ArraySpec, to_jax_avals
 from .prop import (
     Compare,
     Conj,
+    Exact,
+    HasDeriv,
     Disj,
     ForallIdx,
     Implies,
@@ -143,6 +145,8 @@ def _result_slots(func: Func) -> list[Expr]:
 
 
 def _resolve(v: Any, slots: Sequence[Expr]) -> Expr:
+    if isinstance(v, Exact):
+        return v
     if isinstance(v, Slot):
         return slots[v.index]
     raise SpecError(f"unresolved value {v!r} in proposition")
@@ -157,6 +161,8 @@ def _collect(p: Prop, values: list, counter) -> Prop:
     """Replace every traced value in ``p`` with a :class:`Slot`."""
 
     def take(v):
+        if isinstance(v, Exact):
+            return v
         if isinstance(v, Indexed):
             return Indexed(take(v.array), v.index)
         values.append(v)
@@ -181,6 +187,8 @@ def _rebuild(p: Prop, take, counter, values) -> Prop:
         return Not(_rebuild(p.inner, take, counter, values))
     if isinstance(p, Pointwise):
         return Pointwise(p.kind, take(p.over))
+    if isinstance(p, HasDeriv):
+        return HasDeriv(take(p.value), p.wrt, take(p.deriv))
     if isinstance(p, ForallIdx):
         iv = IndexVar(f"i{next(counter)}")
         expanded = _rebuild(p.body(iv), take, counter, values)
@@ -208,6 +216,8 @@ def _map_values(p: Prop, fn) -> Prop:
         return Not(_map_values(p.inner, fn))
     if isinstance(p, Pointwise):
         return Pointwise(p.kind, go(p.over))
+    if isinstance(p, HasDeriv):
+        return HasDeriv(go(p.value), p.wrt, go(p.deriv))
     if isinstance(p, ForallIdx):
         return ForallIdx(go(p.over), p.body, _map_values(p._expanded, fn), p.ivar)
     raise SpecError(f"unknown proposition node {type(p).__name__}")

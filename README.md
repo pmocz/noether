@@ -126,6 +126,14 @@ are not re-proved.
 proves it only at 128 — a much weaker statement, and the report says so rather
 than blurring the two.
 
+Inside `Custom`, `noether.has_deriv(value, "t", d)` states that `value`, as a function of the
+rank-0 parameter `t`, has derivative `d` there: Lean's `HasDerivAt (fun t => value) d t`, the
+other parameters held fixed. `noether_deriv` proves it by the chain rule, one operation at a
+time, taking each division's, logarithm's and power's side condition and each `max`, `min` or
+`where` switch's strict side from the hypotheses. `d` may itself come from `jax.jvp`, which
+makes a Maxwell relation statable: see `examples/thermo/ideal_gas.py`. `noether.exact(5, 3)` is
+the exact rational 5/3 in a proposition, which no float literal is.
+
 `assume=[lambda k: noether.ge(k, 0.0)]` declares hypotheses. They appear on the
 generated theorem *and* in the ledger, because a proof that silently leans on a
 forgotten assumption is the classic way to fool yourself.
@@ -198,15 +206,15 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **12 properties**
-across 5 kernels, and the two deliberately-broken kernels in
-`examples/finite_volume/broken.py` **fail**, as they must. A verifier that
+Working and verified end to end: the example suite proves **15 properties**
+across 6 kernels, and the three deliberately-broken kernels, two in
+`examples/finite_volume/broken.py` and `ideal_gas_wrong_sign`, **fail**, as they must. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
 Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
-Implemented but not yet covered by a worked example: `MaximumPrinciple`,
-`Idempotent`, `Custom`.
+`Custom` with `has_deriv` is exercised by `examples/thermo/`. Implemented but not yet covered
+by a worked example: `MaximumPrinciple`, `Idempotent`.
 
 Known limits — all of them hard errors with a hint, never silent
 approximations:
