@@ -96,8 +96,18 @@ def to_jax_avals(specs: dict[str, ArraySpec]) -> dict[str, Any]:
     out = {}
     for key, spec in specs.items():
         shape = tuple(_resolve(d, env) for d in spec.shape)
-        out[key] = jax.ShapeDtypeStruct(shape, _NP_DTYPE[spec.dtype])
+        out[key] = jax.ShapeDtypeStruct(shape, _np_dtype(spec.dtype))
     return out
+
+
+def _np_dtype(dtype: str):
+    """The dtype a spec is traced at. Reals trace at float64 when JAX's x64 mode is on: a Python
+    float constant in the kernel is weakly typed and takes its input's dtype, so tracing a
+    float64 program at float32 would round its constants (2/3 becomes 0.6666666865348816) and
+    the theorems would be about a program that never runs."""
+    if dtype == REAL and jax.config.jax_enable_x64:
+        return np.float64
+    return _NP_DTYPE[dtype]
 
 
 def _resolve(dim, env):
