@@ -8,6 +8,8 @@ because tracing and proving are far too slow to do on every import.
 
 from __future__ import annotations
 
+import copy
+
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -119,11 +121,14 @@ def prove(
             if shapes is not None
             else signature_specs(fn)
         )
-        for p in properties:
+        # A copy per kernel: one property object may serve several kernels, each with its own
+        # assumptions.
+        owned = tuple(copy.copy(p) for p in properties)
+        for p in owned:
             p.assume = tuple(assume)
         spec = KernelSpec(
             fn=fn,
-            properties=tuple(properties),
+            properties=owned,
             specs=specs,
             source=source_of(fn),
             admitted=frozenset(admit),

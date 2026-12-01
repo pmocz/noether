@@ -160,7 +160,7 @@ macro "noether_deriv_close" : tactic =>
     (try beta_reduce
      try simp (disch := noether_side) only [max_eq_left, max_eq_right, min_eq_left,
        min_eq_right, Real.rpow_sub_one, if_pos, if_neg]
-     first
+     all_goals first
        | (ring1; done)
        | (field_simp; done)
        | (field_simp; ring1; done)
@@ -175,8 +175,10 @@ macro "noether_deriv" : tactic =>
      try simp only [noether_simp, decide_eq_true_eq, Bool.and_true, Bool.true_and, Bool.or_false,
        Bool.false_or, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_not]
      try simp (disch := (norm_num [abs_of_nonneg]; done)) only [if_pos, if_neg]
-     apply HasDerivAt.congr_deriv
-     · noether_deriv_build
-     · noether_deriv_close))
+     -- `all_goals`: the normalisation may already have closed a constant function's goal.
+     all_goals
+       (apply HasDerivAt.congr_deriv
+        · noether_deriv_build
+        all_goals noether_deriv_close)))
 
 end Noether

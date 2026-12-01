@@ -360,6 +360,17 @@ def _lower_call(ctx, eqn, args):
     # `pjit` carries the Python function's name; using it directly means every
     # property of `fv_step` refers to the *same* Lean `def fv_step`, which is
     # what makes generated statements readable and lemmas reusable.
+    # A call with several results is inlined: a tuple-valued Lean def has no emitter, and
+    # `jax.jvp` makes them of ordinary helpers (`jnp.where`'s returns value and tangent).
+    if len(eqn.outvars) != 1:
+        env: dict[Any, Expr] = {}
+        for i, (cv, cval) in enumerate(zip(inner.jaxpr.constvars, inner.consts)):
+            env[cv] = Const(f"{ctx.name}_k{len(ctx.bindings)}_{i}", np.asarray(cval), type_of(cv.aval))
+        for iv, a in zip(inner.jaxpr.invars, args):
+            env[iv] = a
+        read = _lower_eqns(ctx, inner.jaxpr, env, ctx.name, ctx.source)
+        return [read(o) for o in inner.jaxpr.outvars]
+
     name = eqn.params.get("name")
     sub = lower_closed_jaxpr(
         inner,
@@ -450,32 +461,9 @@ def _lean_name(s: str) -> str:
     return f"{out}_" if out in _RESERVED else out
 
 
-def lower_closed_jaxpr(
-    closed,
-    name: str,
-    *,
-    param_names: Sequence[str] | None = None,
-    source: str | None = None,
-) -> Func:
-    """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
-    jaxpr = closed.jaxpr
-    ctx = LoweringCtx(name, source)
-    env: dict[Any, Expr] = {}
-
-    for i, (cv, cval) in enumerate(zip(jaxpr.constvars, closed.consts)):
-        arr = np.asarray(cval)
-        env[cv] = Const(f"{name}_c{i}", arr, type_of(cv.aval))
-
-    params: list[Var] = []
-    for i, iv in enumerate(jaxpr.invars):
-        stem = (
-            param_names[i]
-            if param_names is not None and i < len(param_names)
-            else f"x{i}"
-        )
-        v = Var(_lean_name(stem), type_of(iv.aval))
-        params.append(v)
-        env[iv] = v
+def _lower_eqns(ctx, jaxpr, env: dict, name: str, source: str | None):
+    """Lower `jaxpr`'s equations into `ctx`, binding each output in `env`; returns the reader
+    that maps a jaxpr atom to its expression."""
 
     def read(atom) -> Expr:
         if hasattr(atom, "val"):  # jax Literal
@@ -510,6 +498,37 @@ def lower_closed_jaxpr(
                     f"jaxpr shape {declared} -- this is a Noether bug"
                 )
             env[ov] = ctx.bind(val)
+    return read
+
+
+def lower_closed_jaxpr(
+    closed,
+    name: str,
+    *,
+    param_names: Sequence[str] | None = None,
+    source: str | None = None,
+) -> Func:
+    """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
+    jaxpr = closed.jaxpr
+    ctx = LoweringCtx(name, source)
+    env: dict[Any, Expr] = {}
+
+    for i, (cv, cval) in enumerate(zip(jaxpr.constvars, closed.consts)):
+        arr = np.asarray(cval)
+        env[cv] = Const(f"{name}_c{i}", arr, type_of(cv.aval))
+
+    params: list[Var] = []
+    for i, iv in enumerate(jaxpr.invars):
+        stem = (
+            param_names[i]
+            if param_names is not None and i < len(param_names)
+            else f"x{i}"
+        )
+        v = Var(_lean_name(stem), type_of(iv.aval))
+        params.append(v)
+        env[iv] = v
+
+    read = _lower_eqns(ctx, jaxpr, env, name, source)
 
     results = [read(o) for o in jaxpr.outvars]
     result: Expr = (
