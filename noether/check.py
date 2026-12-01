@@ -74,25 +74,19 @@ class Checker:
         manual = self.project.read_proofs(module)
 
         auto: list[LeanTheorem] = []
+        hand: list[LeanTheorem] = []
         results: list[Result] = []
         for thm in theorems:
-            if thm.name in manual:
-                status = (
-                    Status.PROVED_MANUAL
-                    if manual[thm.name] == thm.statement_hash
-                    else Status.STALE
-                )
+            if thm.name in manual and manual[thm.name] == thm.statement_hash:
+                hand.append(thm)
+            elif thm.name in manual:
                 detail = (
-                    ""
-                    if status is Status.PROVED_MANUAL
-                    else (
-                        f"the statement changed since the proof in "
-                        f"{self.project.proof_file(module)} was written "
-                        f"(recorded {manual[thm.name]}, now {thm.statement_hash}). "
-                        "Re-check the proof, then update the stmt-hash comment."
-                    )
+                    f"the statement changed since the proof in "
+                    f"{self.project.proof_file(module)} was written "
+                    f"(recorded {manual[thm.name]}, now {thm.statement_hash}). "
+                    "Re-check the proof, then update the stmt-hash comment."
                 )
-                results.append(self._result(kernel, thm, status, detail, module))
+                results.append(self._result(kernel, thm, Status.STALE, detail, module))
             elif thm.name in kernel.admitted:
                 results.append(
                     self._result(
@@ -110,7 +104,7 @@ class Checker:
         path = self.project.write_generated(module, text)
 
         if emit_only or self.driver is None:
-            for thm in auto:
+            for thm in [*auto, *hand]:
                 results.append(
                     self._result(
                         kernel,
@@ -125,6 +119,38 @@ class Checker:
             return results
 
         results.extend(self._run(kernel, auto, module, path, spans))
+        results.extend(self._run_manual(kernel, hand, module))
+        return results
+
+    def _run_manual(self, kernel, theorems: Sequence[LeanTheorem], module: str) -> list[Result]:
+        """Check hand-written proofs against the statements generated now.
+
+        A matching statement hash says the proof was written for this statement, not that it
+        proves it: a stub that still says `sorry` matches too. So each proof's tactic block is
+        compiled under the generated statement, and an error or a `sorry` fails it.
+        """
+        if not theorems:
+            return []
+        bodies = self.project.read_proof_bodies(module)
+        text, spans = emit_module(theorems, proofs={t.name: bodies.get(t.name, "sorry") for t in theorems})
+        path = self.project.manual_check_file(module)
+        path.write_text(text)
+        start = time.perf_counter()
+        check = self.driver.check_file(path)
+        per = (time.perf_counter() - start) / len(theorems)
+        unattributed = _unattributed(check, spans)
+        results: list[Result] = []
+        for thm in theorems:
+            failures = _diagnostics_for(check, thm, spans.get(thm.name))
+            if not failures and not unattributed:
+                status, detail = Status.PROVED_MANUAL, ""
+            else:
+                status = Status.FAILED
+                detail = "the hand-written proof in {} does not check:\n{}".format(
+                    self.project.proof_file(module),
+                    _explain(failures or unattributed, thm).rsplit("\n", 1)[0],
+                )
+            results.append(self._result(kernel, thm, status, detail, module, duration=per))
         return results
 
     # ------------------------------------------------------------------

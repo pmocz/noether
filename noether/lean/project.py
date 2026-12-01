@@ -66,6 +66,39 @@ class LeanProject:
         text = path.read_text()
         return {m.group("name"): m.group("hash") for m in STMT_MARKER.finditer(text)}
 
+    def read_proof_bodies(self, module: str) -> dict[str, str]:
+        """Theorem name -> the tactic block of its hand-written proof.
+
+        The block is everything after the theorem's `:= by` up to the next marker or the end
+        of the namespace, re-indented so it can stand under the generated statement.
+        """
+        path = self.proof_file(module)
+        if not path.exists():
+            return {}
+        text = path.read_text()
+        marks = list(STMT_MARKER.finditer(text))
+        bodies: dict[str, str] = {}
+        for k, m in enumerate(marks):
+            end = marks[k + 1].start() if k + 1 < len(marks) else len(text)
+            chunk = text[m.end() : end]
+            chunk = chunk.split("\nend Noether.Generated", 1)[0]
+            at = chunk.find(":= by")
+            if at < 0:
+                continue
+            lines = [line for line in chunk[at + len(":= by") :].splitlines() if line.strip()]
+            if not lines:
+                continue
+            indent = min(len(line) - len(line.lstrip()) for line in lines)
+            bodies[m.group("name")] = "\n  ".join(line[indent:] for line in lines)
+        return bodies
+
+    def manual_check_file(self, module: str) -> Path:
+        """Where a module's hand-written proofs are checked against the generated statements:
+        outside the library, so a broken proof cannot break `lake build`."""
+        path = self.root / ".lake" / "noether" / f"{module}Manual.lean"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     def append_stub(self, module: str, name: str, stmt_hash: str, body: str) -> Path:
         """Add a proof stub, creating the file if needed.  Never overwrites."""
         self.ensure_dirs()
