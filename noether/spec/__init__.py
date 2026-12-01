@@ -28,6 +28,7 @@ from .properties import (
     MaximumPrinciple,
     Preserves,
     Property,
+    ThermoConsistent,
     reverse,
     shift,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "Preserves",
     "Prop",
     "Property",
+    "ThermoConsistent",
     "and_",
     "at",
     "build_obligation",

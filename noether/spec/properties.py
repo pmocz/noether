@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 
 from ..errors import SpecError
@@ -84,7 +85,7 @@ class Property:
         args = [overrides.get(k, kw[k]) for k in specs]
         return opaque(fn)(*args)
 
-    def _obligation(self, name, build, specs, source, **kwargs) -> Obligation:
+    def _obligation(self, name, build, specs, source, description=None, **kwargs) -> Obligation:
         """Build an obligation, prefixing the user's declared assumptions."""
         assumptions = self.assume
 
@@ -94,7 +95,7 @@ class Property:
             return [*extra, *hyps], concl
 
         return build_obligation(
-            name, self.describe(), with_assumptions, specs, source=source, **kwargs
+            name, description or self.describe(), with_assumptions, specs, source=source, **kwargs
         )
 
     def _check_arg(self, name: str, specs: Mapping[str, ArraySpec]) -> str:
@@ -338,6 +339,96 @@ class Custom(Property):
             return [], result
 
         return [self._obligation(f"{fn.__name__}_{self.name}", build, wide, source)]
+
+
+@dataclass
+class ThermoConsistent(Property):
+    """An equation of state's fields agree as thermodynamics requires.
+
+    The kernel takes a density ``rho`` and a temperature ``t``, both rank 0, and returns fields
+    that ``energy``, ``pressure``, ``capacity`` and ``sound_speed_sq`` pick out of its output:
+    the energy and the heat capacity per unit volume, the pressure and the adiabatic c_s^2.
+    The obligations, each over the reals:
+
+    * ``capacity``: c = ∂e/∂T at fixed rho;
+    * ``dp_dt``, ``dp_drho``: JAX's forward-mode derivatives of p are its derivatives, so the
+      obligations below may use them;
+    * ``energy_equation``: rho^2 ∂(e/rho)/∂rho = p - T ∂p/∂T at fixed T, which holds exactly
+      when T dS = d(e/rho) + p d(1/rho) has an exact entropy S;
+    * ``sound_speed``: c_s^2 = ∂p/∂rho + T (∂p/∂T)^2 / (rho c).
+
+    A field left as None drops the obligations that need it. Hypotheses such as rho > 0 come
+    from ``prove(..., assume=[...])``.
+    """
+
+    energy: Callable[[Any], Any] = None
+    pressure: Callable[[Any], Any] = None
+    capacity: Callable[[Any], Any] | None = None
+    sound_speed_sq: Callable[[Any], Any] | None = None
+    rho: str = "rho"
+    t: str = "t"
+    key: str = "thermo"
+
+    def describe(self):
+        return f"thermodynamically consistent in ({self.rho}, {self.t})"
+
+    def obligations(self, fn, specs, source):
+        if self.energy is None or self.pressure is None:
+            raise SpecError("ThermoConsistent needs energy= and pressure=")
+        for name in (self.rho, self.t):
+            self._check_arg(name, specs)
+            if specs[name].shape:
+                raise SpecError(f"ThermoConsistent: {name!r} must be rank 0, got {specs[name].shape}")
+        rho, t = self.rho, self.t
+
+        def field(pick, kw, **at):
+            # Inline, not through `_apply`'s jit: a kernel returning several fields would need
+            # a tuple-valued Lean def, which the emitter does not write.
+            return pick(fn(*[at.get(k, kw[k]) for k in specs]))
+
+        def slope(pick, kw, wrt):
+            def along(x):
+                return field(pick, kw, **{wrt: x})
+
+            return jax.jvp(along, (kw[wrt],), (jnp.ones_like(kw[wrt]),))[1]
+
+        def capacity(**kw):
+            return [], P.has_deriv(field(self.energy, kw), t, field(self.capacity, kw))
+
+        def dp_dt(**kw):
+            return [], P.has_deriv(field(self.pressure, kw), t, slope(self.pressure, kw, t))
+
+        def dp_drho(**kw):
+            return [], P.has_deriv(field(self.pressure, kw), rho, slope(self.pressure, kw, rho))
+
+        def energy_equation(**kw):
+            e, p = field(self.energy, kw), field(self.pressure, kw)
+            heat = (p - kw[t] * slope(self.pressure, kw, t)) / kw[rho] ** 2
+            return [], P.has_deriv(e / kw[rho], rho, heat)
+
+        def sound_speed(**kw):
+            dp_t = slope(self.pressure, kw, t)
+            adiabatic = slope(self.pressure, kw, rho) + kw[t] * dp_t**2 / (
+                kw[rho] * field(self.capacity, kw)
+            )
+            return [], P.eq(field(self.sound_speed_sq, kw), adiabatic)
+
+        r, T = rho, t
+        build = [
+            ("dp_dt", dp_dt, f"∂p/∂{T} is jax.jvp's"),
+            ("energy_equation", energy_equation, f"{r}² ∂(e/{r})/∂{r} = p - {T} ∂p/∂{T}"),
+        ]
+        if self.capacity is not None:
+            build.insert(0, ("capacity", capacity, f"c = ∂e/∂{T}"))
+        if self.capacity is not None and self.sound_speed_sq is not None:
+            build += [
+                ("dp_drho", dp_drho, f"∂p/∂{r} is jax.jvp's"),
+                ("sound_speed", sound_speed, f"c_s² = ∂p/∂{r} + {T} (∂p/∂{T})² / ({r} c)"),
+            ]
+        return [
+            self._obligation(f"{fn.__name__}_{name}", b, specs, source, description=d)
+            for name, b, d in build
+        ]
 
 
 def _require_unary(g: Callable) -> None:

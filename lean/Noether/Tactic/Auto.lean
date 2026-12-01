@@ -92,6 +92,41 @@ macro "noether_positive" : tactic =>
 macro "noether_pos" : tactic =>
   `(tactic| first | (noether_nonneg; done) | (noether_positive; done))
 
+/-- A clamped ratio's step times the jump it scales, when the jump is the denominator negated. -/
+theorem div_mul_sub_swap {a x y : ℝ} (h : x - y ≠ 0) : a / (x - y) * (y - x) = -a := by
+  rw [← neg_sub x y, mul_neg, div_mul_cancel₀ _ h]
+
+open Lean Elab Tactic Meta in
+/-- For each hypothesis `h : ∀ j, P j` and each local `i` of `j`'s type, add `h i`.
+
+The generated theorems state element-wise assumptions as `∀ i, …`, and the side conditions a
+division adds look the same; once a goal is down to one index, `linarith` and `field_simp` can
+use them only at that index. Real-valued locals are skipped, since no generated hypothesis
+quantifies over a real. -/
+elab "noether_specialize" : tactic => withMainContext do
+  let lctx ← getLCtx
+  let mut points : Array Expr := #[]
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    if (← isProp ty) || ty.isConstOf ``Real then continue
+    points := points.push d.toExpr
+  let mut facts : Array (Expr × Expr) := #[]
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    let .forallE _ dom body _ := ty | continue
+    unless body.hasLooseBVars && (← isProp ty) do continue
+    for p in points do
+      if ← isDefEq (← inferType p) dom then
+        let pf := mkApp d.toExpr p
+        facts := facts.push (pf, ← inferType pf)
+  for (pf, t) in facts do
+    liftMetaTactic fun g => do
+      let g ← g.assert `h_at t pf
+      let (_, g) ← g.intro1P
+      return [g]
+
 /-- Case-split a pointwise goal down to linear and nonlinear arithmetic.
 
 What `jnp.where`, `abs`, `min`, `max` and `sign` lower to is piecewise: `select` over a `cmp₂`
@@ -104,6 +139,7 @@ macro "noether_split" : tactic =>
   `(tactic|
     (intros
      try (ext i)
+     noether_specialize
      try simp only [noether_simp, Tensor.select_apply, Tensor.cmp₂, Tensor.mul_apply,
        Tensor.add_apply, Tensor.sub_apply, Tensor.div_apply, Tensor.neg_apply, Tensor.map_apply,
        Tensor.map₂_apply, Tensor.replicate_apply, decide_eq_true_eq, Real.sign] at *
@@ -121,7 +157,22 @@ macro "noether_split" : tactic =>
          -- only then the second stage: `abs`, `min` and `max` as `if`s, split again
          | (simp only [abs_eq_max_neg, max_def, min_def] at *
             split_ifs at * <;>
-              (first | rfl | (linarith; done) | (nlinarith; done) | (ring_nf; done)))))
+              (first
+                | rfl
+                | (linarith; done)
+                | (nlinarith; done)
+                | (ring_nf; done)
+                -- a branch of a clamped ratio: clear each denominator `linarith` shows positive
+                | (try push_neg at *
+                   repeat
+                     (first
+                       | rw [le_div_iff₀ (by linarith)] at *
+                       | rw [div_le_iff₀ (by linarith)] at *
+                       | rw [lt_div_iff₀ (by linarith)] at *
+                       | rw [div_lt_iff₀ (by linarith)] at *)
+                   try rw [div_mul_cancel₀ _ (by assumption)] at *
+                   try rw [Noether.div_mul_sub_swap (by assumption)] at *
+                   linarith)))))
 
 /-- Tier-1 proof automation for generated obligations. -/
 macro "noether_auto" : tactic =>
@@ -147,6 +198,12 @@ macro "noether_auto" : tactic =>
        | (intro i; simp [noether_simp]; done)
        | (intro i; simp [noether_simp]
           first | (linarith; done) | (positivity; done) | (ring1; done))
+       -- rational identities: clear the denominators, which the side conditions say are nonzero
+       | (try subst_vars
+          try simp only [noether_simp] at *
+          field_simp
+          ring1
+          done)
        -- time loops
        | (noether_loop; done)
        -- piecewise pointwise goals: limiters, clamps, `jnp.where`

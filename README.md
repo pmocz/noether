@@ -120,6 +120,7 @@ are not re-proved.
 | `Preserves("nonneg" \| "positive", of=x)` | sign preservation |
 | `MaximumPrinciple(of=x)` | `min x ≤ f(x)ᵢ ≤ max x` |
 | `Idempotent(of=x)` | `f(f(x)) = f(x)` — limiters, clamps |
+| `ThermoConsistent(energy=, pressure=, capacity=, sound_speed_sq=)` | an EoS's `c = ∂e/∂T`, `ρ² ∂(e/ρ)/∂ρ = p - T ∂p/∂T` and `c_s² = ∂p/∂ρ + T (∂p/∂T)² / (ρ c)` |
 | `Custom(build=...)` | anything the above cannot say |
 
 `shapes={"u": "n"}` makes the theorem quantify over every size. `shapes={"u": 128}`
@@ -206,14 +207,15 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **15 properties**
-across 6 kernels, and the three deliberately-broken kernels, two in
-`examples/finite_volume/broken.py` and `ideal_gas_wrong_sign`, **fail**, as they must. A verifier that
+Working and verified end to end: the example suite proves **23 properties**
+across 8 kernels, and the deliberately broken kernels **fail**, as they must: two in
+`examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, and `quartic_fields`'s energy
+equation and sound speed, which hold only at gamma = 4/3. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
 Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
-`Custom` with `has_deriv` is exercised by `examples/thermo/`. Implemented but not yet covered
+`Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
 
 Known limits — all of them hard errors with a hint, never silent

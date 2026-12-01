@@ -8,7 +8,7 @@ e = c_v T. A consistent equation of state has s = -∂f/∂T, p = rho^2 ∂f/∂
 import jax.numpy as jnp
 
 import noether
-from noether import Custom, gt, has_deriv
+from noether import Custom, ThermoConsistent, gt, has_deriv
 
 SHAPES = {"rho": (), "t": (), "cv": (), "r": ()}
 
@@ -50,3 +50,30 @@ def ideal_gas_wrong_sign(rho, t, cv, r):
     free = cv * t * (1.0 - jnp.log(t)) + r * t * jnp.log(rho)
     s = cv * jnp.log(t) + r * jnp.log(rho)
     return free, s, rho * r * t, free + t * s
+
+
+# The same gas by its volumetric fields, checked with ThermoConsistent: c = ∂e/∂T, the energy
+# equation rho^2 ∂(e/rho)/∂rho = p - T ∂p/∂T and the adiabatic c_s^2 = gamma p / rho.
+VOLUMETRIC = ThermoConsistent(
+    energy=lambda out: out[0],
+    pressure=lambda out: out[1],
+    capacity=lambda out: out[2],
+    sound_speed_sq=lambda out: out[3],
+)
+STATE = [lambda rho: gt(rho, 0.0), lambda t: gt(t, 0.0), lambda cv: gt(cv, 0.0),
+         lambda r: gt(r, 0.0)]
+
+
+@noether.prove(VOLUMETRIC, shapes=SHAPES, assume=STATE)
+def ideal_gas_fields(rho, t, cv, r):
+    gamma = (cv + r) / cv
+    return rho * cv * t, rho * r * t, rho * cv * jnp.ones_like(t), gamma * r * t
+
+
+@noether.prove(VOLUMETRIC, shapes=SHAPES, assume=STATE)
+def quartic_fields(rho, t, cv, r):
+    """e = cv T^4 at any density with p = (gamma - 1) e at gamma = 5/3: the energy equation and
+    c_s^2 need gamma = 4/3, so those two must fail."""
+    e = cv * t**4 * jnp.ones_like(rho)
+    p = (2.0 / 3.0) * e
+    return e, p, 4.0 * cv * t**3 * jnp.ones_like(rho), (5.0 / 3.0) * p / rho
