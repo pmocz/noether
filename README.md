@@ -147,6 +147,14 @@ about every grid size.
 `positivity` or the branch's hypotheses fix, and hands `nlinarith` each root's sign and square.
 That is what a flux limiter's `lambda(R) <= 1/3` or `R lambda(R) <= 1` needs.
 
+`lean/Noether/Library/` holds theorems about numerical schemes in general, stated on Mathlib's
+matrices rather than generated from a kernel. They reach code Noether cannot trace, such as a
+finite-element solver: the theorem says what the scheme does given properties of its operators,
+and the code's tests check those properties on the operators it assembles. `Leapfrog.lean`
+proves that a staggered leapfrog with losses split between the new field and the old holds
+`½ eᵀMe + ½ b⁻ᵀN b⁺ + (dt/4) eᵀ(P − Q)e` up to exactly the midpoint loss and a source's work,
+that this bounds E under the Courant condition, and that the condition is sharp.
+
 `assume=[lambda k: noether.ge(k, 0.0)]` declares hypotheses. They appear on the
 generated theorem *and* in the ledger, because a proof that silently leans on a
 forgotten assumption is the classic way to fool yourself.

@@ -6,6 +6,7 @@ import Noether.Scan
 import Noether.Tactic.Attr
 import Noether.Tactic.Auto
 import Noether.Tactic.Deriv
+import Noether.Library.Leapfrog
 
 /-!
 # Noether
@@ -14,7 +15,9 @@ The Lean side of the Noether library: a real-valued tensor model, the lemmas
 that make numerical-kernel properties provable, and the `noether_auto` tactic.
 
 Generated obligations live in `Noether/Generated/` and import this module.
-Hand-written proofs live in `Noether/Proofs/` and are never overwritten.
+Hand-written proofs live in `Noether/Proofs/` and are never overwritten. `Noether/Library/`
+holds theorems about numerical schemes in general, stated on Mathlib's matrices, which a code's
+tests make apply by checking their hypotheses on the operators it assembles.
 
 **Modelling assumption.**  Every float in the source program is modelled as a
 real number.  Theorems proved here say nothing about rounding, overflow, or the
