@@ -127,6 +127,72 @@ elab "noether_specialize" : tactic => withMainContext do
       let (_, g) ← g.intro1P
       return [g]
 
+open Lean Elab Tactic Meta in
+/-- Every `Real.sqrt x` in the goal or a hypothesis, `x` free of bound variables. -/
+partial def sqrtArgs (e : Expr) (acc : Array Expr) : Array Expr :=
+  let acc :=
+    if e.isAppOfArity ``Real.sqrt 1 && !e.hasLooseBVars && !acc.contains e.appArg! then
+      acc.push e.appArg!
+    else acc
+  match e with
+  | .app f a => sqrtArgs a (sqrtArgs f acc)
+  | .lam _ t b _ => sqrtArgs b (sqrtArgs t acc)
+  | .forallE _ t b _ => sqrtArgs b (sqrtArgs t acc)
+  | .letE _ t v b _ => sqrtArgs b (sqrtArgs v (sqrtArgs t acc))
+  | .mdata _ b => sqrtArgs b acc
+  | .proj _ _ b => sqrtArgs b acc
+  | _ => acc
+
+open Lean Elab Tactic Meta in
+/-- For each `Real.sqrt x` in sight, add `0 ≤ √x` and, where `0 ≤ x` follows, `√x ^ 2 = x`:
+what `nlinarith` needs to reason about a sound speed or a norm. -/
+elab "noether_sqrt_facts" : tactic => withMainContext do
+  let mut found : Array Expr := sqrtArgs (← instantiateMVars (← getMainTarget)) #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    found := sqrtArgs (← instantiateMVars d.type) found
+  for x in found do
+    let stx ← Term.exprToSyntax x
+    evalTactic (← `(tactic| have := Real.sqrt_nonneg $stx))
+    evalTactic (← `(tactic|
+      try have := Real.sq_sqrt (show (0 : ℝ) ≤ $stx by
+        first | positivity | assumption | linarith | nlinarith)))
+
+/-- A scalar inequality or identity through divisions, square roots, `min` and `max`.
+
+Unfolds `min`, `max` and `|·|` and splits, then clears the one division left on either side,
+its denominator positive by `positivity` or the branch's hypotheses, and closes with
+`nlinarith` given each square root's sign and square. -/
+macro "noether_ratio" : tactic =>
+  `(tactic|
+    (intros
+     try subst_vars
+     try simp only [noether_simp] at *
+     try simp only [abs_eq_max_neg, max_def, min_def, mul_one_div, one_div_mul_eq_div,
+       mul_div_assoc', ge_iff_le, gt_iff_lt, zpow_neg, zpow_ofNat] at *
+     try split_ifs at *
+     all_goals
+       (try simp only [not_le, not_lt] at *
+        noether_sqrt_facts
+        first
+          | (positivity; done)
+          | (nlinarith; done)
+          | (rw [div_le_iff₀ (by first | positivity | linarith | nlinarith)]; nlinarith)
+          | (rw [le_div_iff₀ (by first | positivity | linarith | nlinarith)]; nlinarith)
+          | (rw [div_lt_iff₀ (by first | positivity | linarith | nlinarith)]; nlinarith)
+          | (rw [lt_div_iff₀ (by first | positivity | linarith | nlinarith)]; nlinarith)
+          | (rw [div_eq_iff (by first | positivity | (apply ne_of_gt; linarith) |
+                (apply ne_of_gt; nlinarith))]; nlinarith)
+          | (rw [div_le_div_iff₀ (by first | positivity | nlinarith) (by first | positivity | nlinarith)];
+             nlinarith)
+          | (field_simp; ring1)
+          -- one fraction against zero: a polynomial in signed atoms, all one sign
+          | (field_simp
+             first
+               | (rw [div_le_iff₀ (by positivity), zero_mul, ← neg_nonneg]; ring_nf; positivity)
+               | (rw [le_div_iff₀ (by positivity), zero_mul]; ring_nf; positivity)
+               | (rw [← sub_nonneg]; ring_nf; positivity)))))
+
 /-- Case-split a pointwise goal down to linear and nonlinear arithmetic.
 
 What `jnp.where`, `abs`, `min`, `max` and `sign` lower to is piecewise: `select` over a `cmp₂`
@@ -204,6 +270,8 @@ macro "noether_auto" : tactic =>
           field_simp
           ring1
           done)
+       -- scalar ratios, roots, min and max
+       | (noether_ratio; done)
        -- time loops
        | (noether_loop; done)
        -- piecewise pointwise goals: limiters, clamps, `jnp.where`

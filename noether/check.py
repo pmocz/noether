@@ -20,7 +20,7 @@ from .lean.theorem import (
 from .report import Result, Status
 
 #: Bump when `noether_auto` changes, so cached passes are re-verified.
-TACTIC_VERSION = "2"
+TACTIC_VERSION = "5"
 
 
 @dataclass
