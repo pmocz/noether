@@ -88,6 +88,9 @@ class LoweringCtx:
         self.idioms: list[str] = []
         self._counter = itertools.count()
         self._const_counter = itertools.count()
+        # Names a fresh binding must not take: the function's parameters. A kernel parameter
+        # named `t0` would otherwise be shadowed by the first let-binding.
+        self.taken: set[str] = set()
 
     def note_idiom(self, message: str) -> None:
         """Record that a lowered idiom was rebuilt.
@@ -99,7 +102,10 @@ class LoweringCtx:
             self.idioms.append(message)
 
     def fresh(self, ty: Type, stem: str = "t") -> Var:
-        return Var(f"{stem}{next(self._counter)}", ty)
+        name = f"{stem}{next(self._counter)}"
+        while name in self.taken:
+            name = f"{stem}{next(self._counter)}"
+        return Var(name, ty)
 
     def bind(self, value: Expr, stem: str = "t") -> Expr:
         """Let-bind an expression, so shared subterms are shared in Lean too."""
@@ -527,6 +533,7 @@ def lower_closed_jaxpr(
         v = Var(_lean_name(stem), type_of(iv.aval))
         params.append(v)
         env[iv] = v
+        ctx.taken.add(v.name)
 
     read = _lower_eqns(ctx, jaxpr, env, name, source)
 
