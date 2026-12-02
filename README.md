@@ -135,6 +135,18 @@ time, taking each division's, logarithm's and power's side condition and each `m
 makes a Maxwell relation statable: see `examples/thermo/ideal_gas.py`. `noether.exact(5, 3)` is
 the exact rational 5/3 in a proposition, which no float literal is.
 
+`@noether.unrolled` under `@noether.prove` makes fixed-shape array code provable: a patch of
+cells built with `stack`, 2-D slices, reshapes, static indexing (`x[1]`, `.at[1].add`) and
+reductions. It traces the kernel once and replays it with every element a separate scalar, so
+Noether sees a program over scalars alone. Declare the inputs as scalars (`()`); a 3x3 stencil
+becomes nine of them. See `examples/stencil/patch.py`. The theorem is about that patch, not
+about every grid size.
+
+`noether_auto` also closes scalar goals through divisions, square roots, `min` and `max`
+(`noether_ratio`): it splits the piecewise operations, clears one denominator whose sign
+`positivity` or the branch's hypotheses fix, and hands `nlinarith` each root's sign and square.
+That is what a flux limiter's `lambda(R) <= 1/3` or `R lambda(R) <= 1` needs.
+
 `assume=[lambda k: noether.ge(k, 0.0)]` declares hypotheses. They appear on the
 generated theorem *and* in the ledger, because a proof that silently leans on a
 forgotten assumption is the classic way to fool yourself.
@@ -207,8 +219,8 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **23 properties**
-across 8 kernels, and the deliberately broken kernels **fail**, as they must: two in
+Working and verified end to end: the example suite proves **26 properties**
+across 9 kernels, and the deliberately broken kernels **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, and `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3. A verifier that
 proves everything proves nothing, so the negative controls are part of the
@@ -222,7 +234,8 @@ Known limits — all of them hard errors with a hint, never silent
 approximations:
 
 - reductions must be to a scalar (partial-axis reductions are rejected)
-- `Tensor.roll` is rank-1; multi-dimensional stencils need the axis-0 form
+- `Tensor.roll` is rank-1; multi-dimensional stencils need the axis-0 form, or a fixed patch
+  under `noether.unrolled`
 - integer *arrays* have no Lean model (integer scalars are modelled as reals)
 - `while_loop` is unsupported (it needs a termination argument)
 - closed-over constant arrays must be passed as arguments instead

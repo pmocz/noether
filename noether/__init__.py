@@ -65,6 +65,7 @@ from .spec import (
     shift,
 )
 from .tracing import trace
+from .unroll import unrolled
 from .typing import Bool, Int, Real
 from .validate import validate
 
