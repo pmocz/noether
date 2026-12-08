@@ -29,3 +29,5 @@ theorem ideal_gas_wrong_sign_entropy_is_minus_df_dt (rho : ℝ) (t : ℝ) (cv : 
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py

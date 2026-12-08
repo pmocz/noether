@@ -264,7 +264,8 @@ noether/            the Python library
 lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
-examples/           finite volume, time loop, heat smoother, negative controls
+examples/           finite volume, time loop, heat smoother, negative controls,
+                    flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the

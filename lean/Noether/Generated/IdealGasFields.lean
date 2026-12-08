@@ -59,3 +59,5 @@ theorem ideal_gas_fields_sound_speed (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) 
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py

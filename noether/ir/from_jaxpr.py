@@ -7,6 +7,8 @@ with a hint -- never an approximation.
 
 from __future__ import annotations
 
+import dataclasses
+
 import itertools
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -121,6 +123,33 @@ class LoweringCtx:
         return Prim(op, tuple(args), dict(params), ty)
 
 
+def _is_unit_shape(shape) -> bool:
+    """A shape with exactly one element, ``(1,)`` or ``(1, 1)``.
+
+    Statistics kept with ``keepdims`` (a layer norm's mean and variance) have such shapes. A
+    value of one is lowered as the scalar it holds: the two carry the same number, and
+    broadcasting it against a full tensor is then `Tensor.replicate`. Only *computed* values
+    get this treatment; a parameter declared with shape ``(1,)`` stays a ``Tensor [1]``.
+    """
+    return len(shape) > 0 and all(isinstance(d, int) and d == 1 for d in shape)
+
+
+def _bound_value(ctx: LoweringCtx, e: Expr) -> Expr:
+    """What a let-bound variable stands for, looking through identity casts."""
+    while True:
+        if isinstance(e, Var):
+            for b in ctx.bindings:
+                if b.var is e:
+                    e = b.value
+                    break
+            else:
+                return e
+        elif isinstance(e, Prim) and e.op == "of_int":
+            e = e.args[0]
+        else:
+            return e
+
+
 def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape) -> list[Expr]:
     """jaxpr allows scalar operands to stand in for full-shape ones.
 
@@ -128,6 +157,10 @@ def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape) -> list[Expr]:
     explicit -- so we materialise it here rather than leaving the emitter to
     guess.
     """
+    # Every operand a scalar and the result one element (`x.mean(keepdims=True) + eps`): a
+    # scalar result, by the convention that a unit-shaped value is lowered as a scalar.
+    if all(a.ty.rank == 0 for a in args) and _is_unit_shape(out_shape):
+        return list(args)
     out = []
     for a in args:
         if a.ty.shape != out_shape and a.ty.rank == 0 and len(out_shape) > 0:
@@ -159,6 +192,7 @@ _DIRECT = {
     "sin": "sin",
     "cos": "cos",
     "tanh": "tanh",
+    "logistic": "logistic",
     "sign": "sign",
     "max": "max",
     "min": "min",
@@ -180,12 +214,95 @@ _DIRECT = {
 def _lower_direct(ctx, eqn, args):
     op = _DIRECT[eqn.primitive.name]
     out_shape = from_jax_shape(eqn.outvars[0].aval.shape)
+    if op == "div":
+        mean = _recover_mean(ctx, args)
+        if mean is not None:
+            return mean
     return ctx.prim(op, _broadcast(ctx, args, out_shape))
+
+
+def _recover_mean(ctx, args) -> Expr | None:
+    """``jnp.mean(x)`` at a symbolic size lowers to ``sum(x) / n`` with ``n`` read off the shape.
+
+    Rebuilt as ``Tensor.mean x``: the same number (`mean` is the sum over the element count),
+    without a division whose side condition ``n ≠ 0`` would otherwise reach every theorem.
+    """
+    num, den = (_bound_value(ctx, a) for a in args)
+    if not (isinstance(num, Prim) and num.op == "sum" and isinstance(den, Prim)):
+        return None
+    if den.op != "dim_value":
+        return None
+    (x,) = num.args
+    if x.ty.rank != 1 or den.params["dim"] != x.ty.shape[0]:
+        return None
+    ctx.note_idiom("sum(x) / size(x) recovered as mean(x)")
+    return ctx.prim("mean", (x,))
+
+
+@handler("dim_as_value")
+def _lower_dim_as_value(ctx, eqn, args):
+    """A symbolic size used as a number, e.g. the ``n`` that ``jnp.mean`` divides by."""
+    return ctx.prim("dim_value", (), dim=from_jax_dim(eqn.params["dim"]))
+
+
+@handler("scatter")
+def _lower_scatter(ctx, eqn, args):
+    """Only the overwrite of a whole rank-0 value: ``state[...] = v`` (and ``+=``, whose sum JAX
+    computes before the scatter) on a scalar, which is how ``nnx.Variable`` updates its value.
+    The result is the update."""
+    operand, _indices, updates = args
+    dn = eqn.params["dimension_numbers"]
+    plain = eqn.params.get("update_jaxpr") is None
+    no_dims = not any(
+        getattr(dn, f, ()) for f in (
+            "update_window_dims", "inserted_window_dims", "scatter_dims_to_operand_dims",
+            "operand_batching_dims", "scatter_indices_batching_dims",
+        )
+    )
+    if plain and no_dims and operand.ty.rank == 0 and updates.ty.rank == 0:
+        return updates
+    raise UnsupportedPrimitive(
+        "scatter",
+        hint="only a whole-value overwrite of a rank-0 array (`x[...] = v`) is modelled",
+    )
+
+
+@handler("reshape")
+def _lower_reshape(ctx, eqn, args):
+    """Only the reshapes that keep a value's elements in place: to or from a one-element shape
+    (a statistic kept with ``keepdims``), and the identity."""
+    (x,) = args
+    new = from_jax_shape(eqn.params["new_sizes"])
+    if new == x.ty.shape:
+        return x
+    if x.ty.rank == 0 and _is_unit_shape(new):
+        return x
+    if _is_unit_shape(x.ty.shape) and new == ():
+        return ctx.prim("squeeze", (x,), dimensions=tuple(range(x.ty.rank)))
+    raise UnsupportedPrimitive(
+        f"reshape {x.ty} -> {new}",
+        hint="only reshapes to and from one-element shapes are modelled",
+    )
 
 
 @handler("integer_pow")
 def _lower_integer_pow(ctx, eqn, args):
     return ctx.prim("integer_pow", args, y=int(eqn.params["y"]))
+
+
+@handler("square")
+def _lower_square(ctx, eqn, args):
+    """``lax.square`` (what ``x**2`` and ``jnp.square`` lower to) is ``x ^ 2``."""
+    return ctx.prim("integer_pow", args, y=2)
+
+
+@handler("rsqrt")
+def _lower_rsqrt(ctx, eqn, args):
+    """``lax.rsqrt x`` is ``1 / sqrt x``: the division and the root each bring their own side
+    condition, ``x ≥ 0`` and ``sqrt x ≠ 0``, so the ledger shows both."""
+    (x,) = args
+    one = _broadcast(ctx, [Lit(1.0, Type(x.ty.dtype, ()))], x.ty.shape)[0]
+    return ctx.prim("div", (one, ctx.bind(ctx.prim("sqrt", (x,)))))
 
 
 @handler("select_n")
@@ -222,6 +339,8 @@ def _lower_identity(ctx, eqn, args):
 @handler("broadcast_in_dim")
 def _lower_broadcast(ctx, eqn, args):
     shape = from_jax_shape(eqn.params["shape"])
+    if args[0].ty.rank == 0 and _is_unit_shape(shape):
+        return args[0]  # a one-element value is lowered as the scalar it holds
     if args[0].ty.rank == 0:
         return ctx.prim("replicate", args, shape=shape)
     if args[0].ty.shape == shape:
@@ -280,6 +399,31 @@ def _lower_slice(ctx, eqn, args):
     )
 
 
+@handler("split")
+def _lower_split(ctx, eqn, args):
+    """``jnp.split`` of a vector into consecutive pieces: one slice per piece."""
+    (x,) = args
+    if x.ty.rank != 1 or int(eqn.params["axis"]) != 0:
+        raise UnsupportedPrimitive(
+            f"split along axis {eqn.params['axis']} of a rank-{x.ty.rank} array",
+            hint="Tensor.slice is rank-1; split a vector",
+        )
+    out, start = [], 0
+    for size, var in zip(eqn.params["sizes"], eqn.outvars):
+        stop = start + size
+        # The piece's type is the jaxpr's: the slice rule's `limit - start` would read `2*n - n`
+        # where JAX has already simplified it to `n`.
+        piece = Prim(
+            "slice",
+            (x,),
+            {"start": from_jax_shape((start,)), "limit": from_jax_shape((stop,)), "stride": (1,)},
+            type_of(var.aval),
+        )
+        out.append(ctx.bind(piece))
+        start = stop
+    return out
+
+
 # --------------------------------------------------------------------------
 # Reductions
 # --------------------------------------------------------------------------
@@ -320,6 +464,9 @@ def _lower_dot(ctx, eqn, args):
         return ctx.prim("dot", args)
     if a.ty.rank == 2 and b.ty.rank == 1 and lc == (1,) and rc == (0,):
         return ctx.prim("matvec", args)
+    if a.ty.rank == 1 and b.ty.rank == 2 and lc == (0,) and rc == (0,):
+        # `x @ W`, a dense layer's `inputs @ kernel`: the matrix-vector product with Wᵀ.
+        return ctx.prim("matvec", (ctx.bind(ctx.prim("transpose", (b,), permutation=(1, 0))), a))
     if a.ty.rank == 2 and b.ty.rank == 2 and lc == (1,) and rc == (0,):
         return ctx.prim("matmul", args)
     raise UnsupportedPrimitive(
@@ -378,11 +525,11 @@ def _lower_call(ctx, eqn, args):
         return [read(o) for o in inner.jaxpr.outvars]
 
     name = eqn.params.get("name")
-    sub = lower_closed_jaxpr(
-        inner,
-        _lean_name(name) if name else _lean_name(f"{ctx.name}_{eqn.primitive.name}"),
-        param_names=_arg_names(inner),
-    )
+    base = _lean_name(name) if name else _lean_name(f"{ctx.name}_{eqn.primitive.name}")
+    sub = lower_closed_jaxpr(inner, base, param_names=_arg_names(inner))
+    unique = _unique_def_name(base, sub)
+    if unique != base:
+        sub = dataclasses.replace(sub, name=unique)
     ctx.subfuncs.append(sub)
     ctx.subfuncs.extend(sub.subfuncs)
     if len(eqn.outvars) == 1:
@@ -390,6 +537,19 @@ def _lower_call(ctx, eqn, args):
     call = Call(sub, tuple(args), Type("tuple", ()))
     v = ctx.bind(call, "call")
     return [Proj(v, i, type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+
+
+#: name -> {signature: name used}. One Python helper called at two shapes (`jnp.var` of an
+#: `n`-vector and of an `n + m`-vector) lowers to two definitions; they must not share a name.
+_DEF_NAMES: dict[str, dict[str, str]] = {}
+
+
+def _unique_def_name(base: str, func: Func) -> str:
+    sig = " ".join(str(p.ty) for p in func.params) + " -> " + str(func.result.ty)
+    seen = _DEF_NAMES.setdefault(base, {})
+    if sig not in seen:
+        seen[sig] = base if not seen else f"{base}_{len(seen) + 1}"
+    return seen[sig]
 
 
 def _arg_names(closed) -> Sequence[str] | None:
@@ -417,6 +577,19 @@ def _closed_jaxpr_param(eqn):
     )
 
 
+def _scan_arity(p) -> tuple[int, int]:
+    """``(num_consts, num_carry)`` of a scan equation.
+
+    JAX up to 0.11 recorded the counts as ``num_consts`` / ``num_carry``. Later versions record
+    the operand tree instead: ``ft_in``, a flat tree of ``(consts, carry, xs)`` whose ``unpack``
+    gives the three groups, each holding one leaf per operand.
+    """
+    if "num_consts" in p:
+        return int(p["num_consts"]), int(p["num_carry"])
+    consts, carry, _xs = p["ft_in"].unpack()
+    return len(list(consts.vals)), len(list(carry.vals))
+
+
 @handler("scan")
 def _lower_scan(ctx, eqn, args):
     p = eqn.params
@@ -424,7 +597,7 @@ def _lower_scan(ctx, eqn, args):
         raise UnsupportedPrimitive(
             "reverse scan", hint="Noether.Scan models a left fold only"
         )
-    num_consts, num_carry = int(p["num_consts"]), int(p["num_carry"])
+    num_consts, num_carry = _scan_arity(p)
     length = from_jax_dim(p["length"])
     body = lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body"))
     ctx.subfuncs.append(body)
@@ -498,7 +671,8 @@ def _lower_eqns(ctx, jaxpr, env: dict, name: str, source: str | None):
             if type(ov).__name__ == "DropVar":
                 continue
             declared = type_of(ov.aval)
-            if val.ty.shape != declared.shape:
+            unit_scalar = val.ty.rank == 0 and _is_unit_shape(declared.shape)
+            if val.ty.shape != declared.shape and not unit_scalar:
                 raise ShapeError(
                     f"{pname} in {name}: lowered shape {val.ty} disagrees with "
                     f"jaxpr shape {declared} -- this is a Noether bug"

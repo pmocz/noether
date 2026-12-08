@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +23,9 @@ from .report import Result, Status
 
 #: Bump when `noether_auto` changes, so cached passes are re-verified.
 TACTIC_VERSION = "5"
+
+
+_SOURCE_LINE = re.compile(r"^\s*(?:Source:|-- kernel source:) (\S+)$", re.MULTILINE)
 
 
 @dataclass
@@ -53,6 +58,28 @@ class Checker:
             self.cache.save()
         return results
 
+    def _module_clash(self, kernel: KernelSpec, module: str) -> str | None:
+        """The Lean module is named after the function alone, so two kernels with one name in
+        different files share a module: each run would overwrite the other's theorems and append
+        stubs to the other's hand proofs. The generated file records its source; refuse when
+        that source is another file."""
+        path = self.project.generated_file(module)
+        if kernel.source is None or not path.exists():
+            return None
+        mine = Path(kernel.source.rsplit(":", 1)[0]).resolve()
+        theirs = {Path(m.rsplit(":", 1)[0]) for m in _SOURCE_LINE.findall(path.read_text())}
+        # Recorded paths are absolute, so in another checkout they name files that are not
+        # there: only a recorded file that exists here, and is not this one, is a clash.
+        others = sorted(str(t) for t in theirs if t.exists() and t.resolve() != mine)
+        if not others:
+            return None
+        return (
+            f"the Lean module {module} already holds theorems for a kernel named "
+            f"{kernel.name!r} in {others[0]}; checking this one would overwrite them and "
+            f"mix stubs into {self.project.proof_file(module).name}. Rename one of the two "
+            f"functions (or, if the kernel moved here, delete {path})."
+        )
+
     def _check_kernel(self, kernel: KernelSpec, *, emit_only: bool) -> list[Result]:
         module = module_name(kernel.name)
         try:
@@ -65,6 +92,20 @@ class Checker:
                     theorem="<not built>",
                     status=Status.ERROR,
                     detail=str(exc),
+                    source=kernel.source,
+                )
+                for p in kernel.properties
+            ]
+
+        clash = self._module_clash(kernel, module)
+        if clash is not None:
+            return [
+                Result(
+                    kernel=kernel.name,
+                    property_name=p.describe(),
+                    theorem="<not built>",
+                    status=Status.ERROR,
+                    detail=clash,
                     source=kernel.source,
                 )
                 for p in kernel.properties
@@ -107,6 +148,9 @@ class Checker:
                 auto.append(thm)
 
         text, spans = emit_module(auto, proofs={})
+        if kernel.source is not None:
+            # Recorded even when every theorem is hand-proved, so `_module_clash` can tell.
+            text = text.rstrip("\n") + f"\n\n-- kernel source: {kernel.source.rsplit(':', 1)[0]}\n"
         path = self.project.write_generated(module, text)
 
         if emit_only or self.driver is None:

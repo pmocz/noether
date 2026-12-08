@@ -143,8 +143,20 @@ def emit_scan(e: Scan) -> str:
     if not e.xs:
         step = f"(fun c => {e.body.name}{' ' + consts if consts else ''} c)"
         return f"(Noether.iterate {step} {length} {init})"
-    xs = " ".join(emit_expr(x) for x in e.xs)
-    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c x)"
+    # `Noether.scan` takes its inputs as `Fin L → X`: step k reads row k of each `xs`, a real
+    # when the `xs` is a vector. Several `xs` travel together as a nested pair.
+    rows = []
+    for x in e.xs:
+        if x.ty.rank == 0:
+            raise UnsupportedPrimitive("scan over a rank-0 xs")
+        getter = "Tensor.elem" if x.ty.rank == 1 else "Tensor.row"
+        rows.append(f"{getter} {emit_expr(x)} k")
+    n = len(rows)
+    xs = f"(fun k => {rows[0]})" if n == 1 else f"(fun k => ({', '.join(rows)}))"
+    parts = ["x"] if n == 1 else [
+        "x" + ".2" * j + (".1" if j < n - 1 else "") for j in range(n)
+    ]
+    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c {' '.join(parts)})"
     return f"(Noether.scan {step} {init} {length} {xs})"
 
 

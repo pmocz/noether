@@ -124,3 +124,34 @@ theorem sum_nonneg {s : Shape} {t : Tensor s} (h : ∀ i, 0 ≤ t i) : 0 ≤ t.s
   Finset.sum_nonneg fun i _ => h i
 
 end Noether.Tensor
+
+attribute [noether_simp] Noether.Tensor.row_apply Noether.Tensor.elem_def
+
+/-! ## Concatenation -/
+
+namespace Noether.Tensor
+
+@[noether_simp] theorem card_idx_vec (n : ℕ) : Fintype.card (Idx [n]) = n := by
+  simp [Idx]
+
+theorem sum_vec {n : ℕ} (t : Tensor [n]) : t.sum = ∑ k : Fin n, t (k, ()) := by
+  unfold sum
+  exact Fintype.sum_equiv (Equiv.prodPUnit (Fin n) : Idx [n] ≃ Fin n) _ _
+    fun i => by rcases i with ⟨k, ⟨⟩⟩; rfl
+
+@[noether_simp] theorem sum_append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) :
+    (a ++ᵗ b).sum = a.sum + b.sum := by
+  rw [sum_vec, sum_vec, sum_vec, Fin.sum_univ_add]
+  congr 1
+  · exact Finset.sum_congr rfl fun k _ => by simp [append]
+  · exact Finset.sum_congr rfl fun k _ => by simp [append]
+
+@[noether_simp] theorem map_append (f : ℝ → ℝ) {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) :
+    map f (a ++ᵗ b) = map f a ++ᵗ map f b := by
+  ext i; simp only [map_apply, append]; split_ifs <;> rfl
+
+@[noether_simp] theorem append_sub_replicate {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) (c : ℝ) :
+    a ++ᵗ b - replicate c = (a - replicate c) ++ᵗ (b - replicate c) := by
+  ext i; simp only [sub_apply, replicate_apply, append]; split_ifs <;> rfl
+
+end Noether.Tensor

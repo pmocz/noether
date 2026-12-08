@@ -59,6 +59,19 @@ theorem scan_invariant {P : C → Prop} {f : C → X → C} (hstep : ∀ c x, P 
   | zero => intro _; exact h₀
   | succ m ih => intro xs; exact hstep _ _ (ih _)
 
+/-- **Loop invariance with per-step inputs.**  If `P` survives a step whose input satisfies
+`Q`, and every input does, `P` survives the loop.  This is what "the average never leaves a box
+the parameters stay in" needs: the step is safe only because the parameter fed to it is. -/
+theorem scan_invariant_of {P : C → Prop} {Q : X → Prop} {f : C → X → C}
+    (hstep : ∀ c x, P c → Q x → P (f c x)) {init : C} (h₀ : P init) :
+    ∀ (L : ℕ) (xs : Fin L → X), (∀ k, Q (xs k)) → P (scan f init L xs) := by
+  intro L
+  induction L with
+  | zero => intro _ _; exact h₀
+  | succ m ih =>
+    intro xs hxs
+    exact hstep _ _ (ih _ fun k => hxs k.castSucc) (hxs (Fin.last m))
+
 theorem scan_preserves {α : Type} {g : C → α} {f : C → X → C}
     (hstep : ∀ c x, g (f c x) = g c) (init : C) :
     ∀ (L : ℕ) (xs : Fin L → X), g (scan f init L xs) = g init := by

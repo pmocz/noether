@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import jax
+
 from .errors import SpecError
 from .spec.properties import Custom, Property
 from .spec.trace import Obligation
@@ -30,6 +32,10 @@ class KernelSpec:
     specs: Mapping[str, ArraySpec]
     source: str | None
     admitted: frozenset[str] = frozenset()
+    #: `jax_enable_x64` where the kernel was defined. It is global, so a file that turns it on
+    #: would otherwise change how every kernel checked after it is traced (float32 constants
+    #: become float64 ones, and the statements, and their hashes, change with them).
+    x64: bool = False
 
     @property
     def name(self) -> str:
@@ -37,8 +43,9 @@ class KernelSpec:
 
     def build_obligations(self) -> list[Obligation]:
         out: list[Obligation] = []
-        for prop in self.properties:
-            out.extend(prop.obligations(self.fn, self.specs, self.source))
+        with jax.enable_x64(self.x64):
+            for prop in self.properties:
+                out.extend(prop.obligations(self.fn, self.specs, self.source))
         return out
 
 
@@ -132,6 +139,7 @@ def prove(
             specs=specs,
             source=source_of(fn),
             admitted=frozenset(admit),
+            x64=bool(jax.config.jax_enable_x64),
         )
         _REGISTRY.append(spec)
         fn.__noether__ = spec  # type: ignore[attr-defined]

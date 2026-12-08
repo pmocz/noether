@@ -145,6 +145,29 @@ def slice {n : ℕ} (t : Tensor [n]) (start : ℕ) {m : ℕ} (h : start + m ≤ 
     Tensor [m] :=
   fun i => t (⟨start + i.1, by omega⟩, i.2)
 
+/-- Concatenation of two vectors, `jnp.concatenate([a, b])`: `a`'s entries, then `b`'s. -/
+def append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) : Tensor [n + m] :=
+  fun i =>
+    if h : i.1.val < n then a (⟨i.1.val, h⟩, ())
+    else b (⟨i.1.val - n, by have := i.1.isLt; omega⟩, ())
+
+@[inherit_doc] infixl:65 " ++ᵗ " => append
+
+/-! ## Rows
+
+What `lax.scan` feeds each step: the slice of its `xs` along the leading axis. -/
+
+/-- Row `k` of a tensor, along its leading axis. -/
+def row {m : ℕ} {s : Shape} (t : Tensor (m :: s)) (k : Fin m) : Tensor s := fun i => t (k, i)
+
+/-- Element `k` of a rank-1 tensor, as a real: a scan step's input when `xs` is a vector. -/
+def elem {m : ℕ} (t : Tensor [m]) (k : Fin m) : ℝ := t (k, ())
+
+@[simp] theorem row_apply {m : ℕ} {s : Shape} (t : Tensor (m :: s)) (k : Fin m) (i : Idx s) :
+    row t k i = t (k, i) := rfl
+
+@[simp] theorem elem_def {m : ℕ} (t : Tensor [m]) (k : Fin m) : elem t k = t (k, ()) := rfl
+
 /-! ## Contractions -/
 
 def dot {n : ℕ} (a b : Tensor [n]) : ℝ := ∑ i : Fin n, a (i, ()) * b (i, ())

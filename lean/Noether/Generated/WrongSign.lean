@@ -36,3 +36,5 @@ theorem wrong_sign_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py

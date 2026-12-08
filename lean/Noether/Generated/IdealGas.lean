@@ -48,3 +48,5 @@ theorem ideal_gas_cv_is_de_dt (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (hyp0 :
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py

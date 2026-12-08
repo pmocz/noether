@@ -22,7 +22,7 @@ import numpy as np
 
 from ..errors import ShapeError, UnsupportedPrimitive
 from .core import BOOL, REAL, Type
-from .shapes import Dim, dim_add, dim_sub
+from .shapes import Dim, dim_add, dim_sub, dim_to_lean as _dim_lean
 
 ShapeRule = Callable[[Sequence[Type], Mapping[str, Any]], Type]
 Impl = Callable[..., Any]
@@ -178,6 +178,8 @@ _elementwise_unary("sqrt", np.sqrt, "Real.sqrt")
 _elementwise_unary("sin", np.sin, "Real.sin")
 _elementwise_unary("cos", np.cos, "Real.cos")
 _elementwise_unary("tanh", np.tanh, "Real.tanh")
+# `jax.nn.sigmoid`; a named function so its bounds (`sigmoid_pos`, `sigmoid_lt_one`) apply.
+_elementwise_unary("logistic", lambda x: 1.0 / (1.0 + np.exp(-x)), "Noether.sigmoid")
 _elementwise_unary("sign", np.sign, "Real.sign")
 
 # ``log``/``sqrt`` are total in Lean with junk values off-domain; record the
@@ -447,7 +449,9 @@ register(
         "structural",
         _of_int_shape,
         lambda x: np.asarray(x, np.float64),
-        lambda args, params: f"(Tensor.ofInt {args[0]})",
+        # Integers are modelled as reals, so a scalar cast is the identity; a tensor's goes through
+        # `Tensor.ofInt`, which is the identity too but keeps the cast visible.
+        lambda args, params: args[0] if params.get("_scalar") else f"(Tensor.ofInt {args[0]})",
     )
 )
 
@@ -565,5 +569,18 @@ register(
         _dot_shape,
         lambda a, b: np.dot(a, b),
         lambda args, params: f"(Tensor.dot {args[0]} {args[1]})",
+    )
+)
+
+
+register(
+    OpDef(
+        "dim_value",
+        "structural",
+        lambda tys, params: Type(REAL, ()),
+        lambda *, dim: np.float64(dim),
+        # A size is a natural number; as a value in the program it is that number as a real.
+        lambda args, params: f"(({_dim_lean(params['dim'])} : ℕ) : ℝ)",
+        note="a symbolic size used as a number (`x.shape[0]`, the n `jnp.mean` divides by)",
     )
 )

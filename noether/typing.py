@@ -17,7 +17,7 @@ from jax import export as jax_export
 
 from .errors import SpecError
 from .ir.core import BOOL, INT, REAL, Type
-from .ir.shapes import DimVar, parse_dim
+from .ir.shapes import DimOp, DimVar, parse_dim
 
 
 @dataclass(frozen=True)
@@ -115,6 +115,10 @@ def _resolve(dim, env):
         return dim
     if isinstance(dim, DimVar):
         return env[dim.name]
+    # A sum or product of declared sizes, e.g. a fused layer's `3*n` features: JAX's symbolic
+    # dimensions do the same arithmetic. `-` could go negative and `^` is not a JAX dimension.
+    if isinstance(dim, DimOp) and dim.op in ("+", "*"):
+        return dim.eval(env)
     raise SpecError(
         f"compound symbolic dimension {dim} is not allowed in a signature; "
         "declare a plain name (e.g. Real['n']) and let shapes be derived"

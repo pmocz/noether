@@ -60,3 +60,5 @@ theorem smooth_preserves_nonneg_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py

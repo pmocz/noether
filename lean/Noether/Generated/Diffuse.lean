@@ -36,3 +36,5 @@ theorem diffuse_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) :
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py

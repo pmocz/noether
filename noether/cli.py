@@ -40,7 +40,13 @@ def _load(paths: Sequence[str]) -> list[KernelSpec]:
     root = str(Path.cwd())
     if root not in sys.path:
         sys.path.insert(0, root)
+    import jax
+
+    # A target file may switch on `jax_enable_x64` at import; that must not leak into the files
+    # loaded after it. Each kernel records the setting it was defined under.
+    x64 = jax.config.jax_enable_x64
     for path in targets:
+        jax.config.update("jax_enable_x64", x64)
         spec = importlib.util.spec_from_file_location(
             f"_noether_target_{path.stem}", path
         )
@@ -51,6 +57,7 @@ def _load(paths: Sequence[str]) -> list[KernelSpec]:
             spec.loader.exec_module(module)
         except Exception as exc:  # noqa: BLE001 - a bad target file is user error
             print(f"warning: could not import {path}: {exc}", file=sys.stderr)
+    jax.config.update("jax_enable_x64", x64)
     return registry()
 
 
@@ -108,7 +115,10 @@ def cmd_validate(args) -> int:
     kernels = _load(args.paths)
     failures = 0
     for kernel in kernels:
-        report = validate(kernel.fn, kernel.specs, seed=args.seed)
+        import jax
+
+        with jax.enable_x64(kernel.x64):
+            report = validate(kernel.fn, kernel.specs, seed=args.seed)
         mark = "✓" if report.ok else "✗"
         print(
             f"  {mark} {report.kernel:<24} {report.trials} trials, "

@@ -48,3 +48,5 @@ theorem advect_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (
 
 
 end Noether.Generated
+
+-- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py
