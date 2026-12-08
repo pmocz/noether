@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `scale_invariant_with_eps`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:49
+    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:53
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
     Side condition: div: denominator is nonzero

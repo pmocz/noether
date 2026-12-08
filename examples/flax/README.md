@@ -58,10 +58,18 @@ size. It also covers every value of every weight, including the ones your traini
 | | | the output's mean square is at most 1 | hand |
 | `metrics.py` | `nnx.metrics.Welford` | after `update(a)`, `update(b)`: mean = `jnp.mean(a ++ b)`, std = `jnp.std(a ++ b)`, for every pair of batch sizes | hand |
 | | `nnx.metrics.Average` | likewise for its `compute()` | hand |
+| `softmax.py` | `nnx.softmax` | the output sums to 1 | hand |
+| | | every entry is in `(0, 1]` | hand |
+| | | adding a constant to every logit changes nothing, so subtracting the max is exact | hand |
+| `attention.py` | `nnx.dot_product_attention` | the output stays in any box `[lo, hi]` that holds every value: attention cannot extrapolate | hand |
+| | | adding one bias vector to every key changes nothing, so a key-projection bias is dead weight | hand |
+| `lora.py` | `nnx.LoRALinear` | `LoRALinear(W, b, A, B)` is `Linear(W + A @ B, b)`: merging the adapter is exact | hand |
+| | | with `B = 0`, as it is initialised, the layer is the base `nnx.Linear` | hand |
+| `groupnorm.py` | `nnx.GroupNorm` | with one group it is `nnx.LayerNorm`, for every size and `eps > 0` | auto |
 
 "auto" means `noether_auto` closed the goal by itself. The "hand" proofs are in
 `lean/Noether/Proofs/`. Most are short: a `simp only` that unfolds the module, then one lemma
-from the new `Lemmas/Activation.lean`, `Lemmas/Convex.lean` or `Lemmas/Moments.lean`. The longest,
+from the new lemma files (`Activation`, `Convex`, `Moments`, `Softmax`, `Linear`). The longest,
 Welford's, is about fifteen lines.
 
 The generated statements are readable. Here is `Average`'s, with the casts tidied:
@@ -81,8 +89,9 @@ The `0 +` terms are the metric's freshly reset state, and the hypothesis is the 
 
 `broken.py` pairs the same modules with claims that are easy to assume and are false:
 LayerNorm scale invariance with `eps > 0`, a GRU landing in the box from anywhere, a bounded
-LSTM cell state, and EMA warmup acting as a running mean after warmup. `noether check` fails
-on all four. `python examples/flax/broken.py` prints a counterexample for each, computed by the
+LSTM cell state, EMA warmup acting as a running mean after warmup, a value bias being as
+irrelevant to attention as a key bias, and softmax summing to 1 for a possibly empty vector.
+`noether check` fails on all six. `python examples/flax/broken.py` prints a counterexample for each, computed by the
 real modules. So the failures are false statements, not a weak prover. For the LayerNorm claim,
 the leftover goal shows exactly why: `c²·var + eps` sits under the square root where
 `c²·(var + eps)` would be needed.
@@ -91,10 +100,13 @@ the leftover goal shows exactly why: `c²·var + eps` sits under the square root
 
 ### In Flax
 
-1. **`nnx.RoPE` can't be exported with a symbolic sequence length.**
-   `flax/nnx/nn/attention.py:425` (and `:383`) calls `jnp.arange(float(seq_len))`. `float()` of
-   a symbolic dimension raises, so `jax.export` with `seq_len` symbolic fails. Fix:
-   `jnp.arange(seq_len, dtype=...)`.
+1. **`nnx.RoPE` can't be traced at a symbolic sequence length or head size.**
+   `flax/nnx/nn/attention.py:425` (and `:383`) calls `jnp.arange(float(seq_len))`, and
+   `float()` of a symbolic dimension raises. `_rotation_for` (`:401`) calls
+   `jnp.arange(0.0, embedding_size, 2)`, and `arange` refuses a float start with a symbolic stop.
+   So `jax.export` with either size symbolic fails, and RoPE's theorems (norm preservation,
+   scores that depend only on relative position) can't be stated for every size. Fix: integer
+   `arange`s, cast afterwards.
 2. **`LayerNorm`, `RMSNorm`, `GroupNorm` and `InstanceNorm` test their scale and bias by
    truthiness.** `normalization.py:560-561, 694, 908-909, 1226-1227` use
    `if self.scale` / `if self.bias`. A `Variable`'s truth value is `len(value)`, so this raises
@@ -123,6 +135,11 @@ the leftover goal shows exactly why: `c²·var + eps` sits under the square root
    `uint32` update count is cast to `int32` for the schedule, so it goes negative after 2³¹
    updates.
 
+Not Flax's, but in its way: with `dropout_rate=0`, `nnx.dot_product_attention` hands off to
+`jax.nn.dot_product_attention`, which computes `np.sqrt(H)` on the head size and so cannot be
+traced with `H` symbolic. `attention.py` uses flax's own implementation (dropout configured,
+`deterministic=True`).
+
 The real-number model can't see one class of bug. `jnp.isfinite` is modelled as always true,
 so the non-finite masking bug fixed in [google/flax#5619](https://github.com/google/flax/pull/5619) (`nnx.metrics.Average`) is invisible to these
 proofs.
@@ -143,6 +160,8 @@ proofs.
   kernel checked after it was traced: float32 constants became float64 ones, and hand proofs
   elsewhere went STALE. Each kernel now records the setting it was defined under, and the
   CLI resets it before importing each file.
+- `max(-inf, y)`, how `jax.nn.softmax` starts its running max, was refused: `-inf` is no real.
+  It is now read as `y`, which is exact.
 - A scalar's `Tensor.ofInt`, compound dimensions like `3*n` in `shapes=`, and one-element arrays
   versus scalars each failed to emit or type-check.
 
@@ -154,15 +173,31 @@ proofs.
 - `Tensor.append` (`++ᵗ`, for `jnp.concatenate`), `Tensor.row`, `Tensor.elem`, and
   `scan_invariant_of`: a one-step invariant that also uses a per-step hypothesis on the input
   lifts to the whole scan.
-- Lemma files: `Activation` (sigmoid and tanh bounds, the GRU blend, the LSTM cell),
+- **Size-1 axes are lowered away.** A computed `(1, 1, L)` array is lowered as an `L`-vector;
+  reductions, contractions, transposes, reshapes and broadcasts remap their axes accordingly.
+  That turns one-query, one-head attention's rank-3 einsums into matrix-vector products, and a
+  one-group GroupNorm's `(1, n)` reshape into the identity. Kernel parameters keep their
+  declared shapes.
+- `Tensor.rows` / `Tensor.cols`: a vector broadcast against a matrix (`k + b`).
+- Lemma files: `Softmax` (the subtracted constant cancels, sums to 1, convex read-outs),
+  `Linear` (merging matrix products, a bias added to every row), `Activation` (sigmoid and tanh bounds, the GRU blend, the LSTM cell),
   `Convex` (convex combinations and EMA warmup rates), `Moments` (mean and variance algebra,
   their behaviour under shift and scale, and sums over a concatenation).
+
+## Not proved yet
+
+- **RoPE**: blocked by the Flax bug above; with `head_dim` symbolic, RoPE does not trace.
+- **GQA equals MHA with repeated KV heads**, and **permutation equivariance** of attention: these
+  need several heads or several queries, so axes that are not size 1, and contractions
+  with batch dimensions. Noether models neither yet.
 
 ## Running it
 
 ```bash
-noether check examples/flax/ema.py examples/flax/recurrent.py examples/flax/layernorm.py examples/flax/metrics.py
-noether check examples/flax/broken.py     # 4 failed, by design
+noether check examples/flax/ema.py examples/flax/recurrent.py examples/flax/layernorm.py \
+  examples/flax/metrics.py examples/flax/softmax.py examples/flax/attention.py \
+  examples/flax/lora.py examples/flax/groupnorm.py examples/flax/tweet.py
+noether check examples/flax/broken.py     # 6 failed, by design
 python examples/flax/broken.py            # the counterexamples
 ```
 

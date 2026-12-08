@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `running_mean_past_warmup`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:133
+    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:137
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero

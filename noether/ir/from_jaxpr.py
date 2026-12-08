@@ -134,6 +134,52 @@ def _is_unit_shape(shape) -> bool:
     return len(shape) > 0 and all(isinstance(d, int) and d == 1 for d in shape)
 
 
+def _erase_units(shape) -> tuple:
+    """A computed value's shape, size-1 axes dropped.
+
+    A size-1 axis holds no information: ``(1, 1, L)`` and ``(L,)`` carry the same ``L`` numbers
+    in the same order. Attention for one query and one head computes on ``(1, 1, L)`` scores;
+    lowered with the unit axes gone, its einsums are matrix-vector products and its softmax is
+    the rank-1 one. This generalises lowering a one-element value as the scalar it holds (every
+    axis is a unit axis). Kernel parameters keep their declared shapes.
+    """
+    return tuple(d for d in shape if not (isinstance(d, int) and d == 1))
+
+
+def erased_type_of(aval) -> Type:
+    t = type_of(aval)
+    return Type(t.dtype, _erase_units(t.shape))
+
+
+def _axis_map(aval, arg: Expr) -> list[int | None]:
+    """Where each axis of the jaxpr value `aval` sits in its lowered expression `arg`: ``None``
+    for a dropped unit axis. A value that kept all of its axes (a parameter) maps one to one."""
+    shape = from_jax_shape(aval.shape)
+    if arg.ty.rank == len(shape):
+        return list(range(len(shape)))
+    out: list[int | None] = []
+    j = 0
+    for d in shape:
+        if isinstance(d, int) and d == 1:
+            out.append(None)
+        else:
+            out.append(j)
+            j += 1
+    if j != arg.ty.rank:
+        raise ShapeError(f"lowered {arg.ty} does not match jaxpr shape {shape} -- a Noether bug")
+    return out
+
+
+def _require_all_axes(eqn, args, what: str) -> None:
+    for iv, a in zip(eqn.invars, args):
+        if hasattr(iv, "aval") and a.ty.rank != len(iv.aval.shape) and a.ty.rank != 0:
+            raise UnsupportedPrimitive(
+                f"{what} of an array lowered without its size-1 axes",
+                hint="only elementwise ops, reductions, contractions, transposes and reshapes "
+                "see through dropped unit axes",
+            )
+
+
 def _bound_value(ctx: LoweringCtx, e: Expr) -> Expr:
     """What a let-bound variable stands for, looking through identity casts."""
     while True:
@@ -150,7 +196,29 @@ def _bound_value(ctx: LoweringCtx, e: Expr) -> Expr:
             return e
 
 
-def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape) -> list[Expr]:
+def _vector_against_matrix(ctx, a: Expr, aval, out_full) -> Expr | None:
+    """An elementwise operand of shape ``(1, n)`` or ``(m, 1)`` against an ``(m, n)`` result:
+    ``lax`` broadcasts its size-1 axis implicitly (``k + b``). Lowered without its unit axes the
+    operand is a vector; this makes it the matrix whose rows (or columns) it is."""
+    if aval is None or a.ty.rank != 1:
+        return None
+    out = _erase_units(out_full)
+    a_full = from_jax_shape(aval.shape)
+    if len(out) != 2 or len(a_full) != len(out_full):
+        return None
+    out_pos: list[int | None] = []
+    for d in out_full:
+        out_pos.append(None if isinstance(d, int) and d == 1 else
+                       len([p for p in out_pos if p is not None]))
+    kept = [out_pos[i] for i, d in enumerate(a_full)
+            if not (isinstance(d, int) and d == 1)]
+    if len(kept) != 1 or kept[0] is None or a.ty.shape[0] != out[kept[0]]:
+        return None
+    op = "rows" if kept[0] == 1 else "cols"
+    return ctx.prim(op, (a,), shape=out, along=op)
+
+
+def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape, eqn=None) -> list[Expr]:
     """jaxpr allows scalar operands to stand in for full-shape ones.
 
     Lean's ``Tensor`` has no implicit broadcasting -- ``Tensor.replicate`` is
@@ -162,7 +230,13 @@ def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape) -> list[Expr]:
     if all(a.ty.rank == 0 for a in args) and _is_unit_shape(out_shape):
         return list(args)
     out = []
-    for a in args:
+    for i, a in enumerate(args):
+        if eqn is not None and a.ty.rank == 1 and len(out_shape) == 2:
+            aval = getattr(eqn.invars[i], "aval", None)
+            full = from_jax_shape(eqn.outvars[0].aval.shape)
+            b = _vector_against_matrix(ctx, a, aval, full)
+            if b is not None:
+                a = b
         if a.ty.shape != out_shape and a.ty.rank == 0 and len(out_shape) > 0:
             a = Prim(
                 "replicate",
@@ -213,12 +287,29 @@ _DIRECT = {
 @handler(*_DIRECT)
 def _lower_direct(ctx, eqn, args):
     op = _DIRECT[eqn.primitive.name]
-    out_shape = from_jax_shape(eqn.outvars[0].aval.shape)
+    out_shape = _erase_units(from_jax_shape(eqn.outvars[0].aval.shape))
     if op == "div":
         mean = _recover_mean(ctx, args)
         if mean is not None:
             return mean
-    return ctx.prim(op, _broadcast(ctx, args, out_shape))
+    if op in ("max", "min"):
+        kept = _drop_infinite_identity(ctx, op, args)
+        if kept is not None:
+            return _broadcast(ctx, [kept], out_shape)[0]
+    return ctx.prim(op, _broadcast(ctx, args, out_shape, eqn))
+
+
+def _drop_infinite_identity(ctx, op, args) -> Expr | None:
+    """``max(-inf, y)`` is ``y``, and ``min(inf, y)`` is ``y``: the infinity is the operation's
+    identity, so the result is ``y`` exactly, in floats as well as over the reals (a NaN ``y``
+    still comes out NaN). ``jax.nn.softmax`` starts its running max this way, and the real
+    model has no ``-inf`` to write, so the literal is dropped rather than refused."""
+    identity = float("-inf") if op == "max" else float("inf")
+    for i, a in enumerate(args):
+        if isinstance(a, Lit) and float(a.value) == identity:
+            ctx.note_idiom(f"{op}({identity}, y) is y")
+            return args[1 - i]
+    return None
 
 
 def _recover_mean(ctx, args) -> Expr | None:
@@ -273,8 +364,8 @@ def _lower_reshape(ctx, eqn, args):
     (a statistic kept with ``keepdims``), and the identity."""
     (x,) = args
     new = from_jax_shape(eqn.params["new_sizes"])
-    if new == x.ty.shape:
-        return x
+    if new == x.ty.shape or _erase_units(new) == x.ty.shape:
+        return x  # the identity, or only unit axes added or removed: the same elements in order
     if x.ty.rank == 0 and _is_unit_shape(new):
         return x
     if _is_unit_shape(x.ty.shape) and new == ():
@@ -312,7 +403,7 @@ def _lower_select(ctx, eqn, args):
             "select_n with more than two branches",
             hint="rewrite as nested jnp.where; Lean's Tensor.select is binary",
         )
-    out_shape = from_jax_shape(eqn.outvars[0].aval.shape)
+    out_shape = _erase_units(from_jax_shape(eqn.outvars[0].aval.shape))
     pred, on_false, on_true = _broadcast(ctx, args, out_shape)
     return ctx.prim("select", (pred, on_false, on_true))
 
@@ -338,13 +429,28 @@ def _lower_identity(ctx, eqn, args):
 
 @handler("broadcast_in_dim")
 def _lower_broadcast(ctx, eqn, args):
-    shape = from_jax_shape(eqn.params["shape"])
-    if args[0].ty.rank == 0 and _is_unit_shape(shape):
+    shape = _erase_units(from_jax_shape(eqn.params["shape"]))
+    if args[0].ty.rank == 0 and shape == ():
         return args[0]  # a one-element value is lowered as the scalar it holds
     if args[0].ty.rank == 0:
         return ctx.prim("replicate", args, shape=shape)
     if args[0].ty.shape == shape:
-        return args[0]
+        return args[0]  # only unit axes inserted (`q[None, None, :]`)
+    x = args[0]
+    if x.ty.rank == 1 and len(shape) == 2:
+        # Where the vector's axis lands among the result's non-unit axes: 1 is `b[None, :]`,
+        # every row the vector; 0 is `b[:, None]`, every column.
+        full = from_jax_shape(eqn.params["shape"])
+        out_pos: list[int | None] = []
+        for d in full:
+            unit = isinstance(d, int) and d == 1
+            out_pos.append(None if unit else len([p for p in out_pos if p is not None]))
+        src = [a for a, w in zip(eqn.params["broadcast_dimensions"],
+                                 _axis_map(eqn.invars[0].aval, x)) if w is not None]
+        if len(src) == 1 and out_pos[src[0]] is not None:
+            op = "rows" if out_pos[src[0]] == 1 else "cols"
+            if x.ty.shape[0] == shape[out_pos[src[0]]]:
+                return ctx.prim(op, args, shape=shape, along=op)
     raise UnsupportedPrimitive(
         "broadcast_in_dim (non-scalar)",
         hint=f"broadcasting {args[0].ty} to {Type(REAL, shape)} is not modelled; "
@@ -374,21 +480,30 @@ def _lower_mean(ctx, eqn, args):
 
 @handler("transpose")
 def _lower_transpose(ctx, eqn, args):
-    return ctx.prim("transpose", args, permutation=tuple(eqn.params["permutation"]))
+    (x,) = args
+    where = _axis_map(eqn.invars[0].aval, x)
+    perm = tuple(where[p] for p in eqn.params["permutation"] if where[p] is not None)
+    if perm == tuple(range(x.ty.rank)):
+        return x  # it only moved unit axes
+    return ctx.prim("transpose", args, permutation=perm)
 
 
 @handler("squeeze")
 def _lower_squeeze(ctx, eqn, args):
+    if args[0].ty.shape == _erase_units(from_jax_shape(eqn.outvars[0].aval.shape)):
+        return args[0]  # the squeezed axes were already dropped
     return ctx.prim("squeeze", args, dimensions=tuple(eqn.params["dimensions"]))
 
 
 @handler("concatenate")
 def _lower_concat(ctx, eqn, args):
+    _require_all_axes(eqn, args, "concatenate")
     return ctx.prim("concatenate", args, dimension=int(eqn.params["dimension"]))
 
 
 @handler("slice")
 def _lower_slice(ctx, eqn, args):
+    _require_all_axes(eqn, args, "slice")
     strides = eqn.params["strides"] or (1,) * args[0].ty.rank
     return ctx.prim(
         "slice",
@@ -438,8 +553,11 @@ _REDUCE = {
 
 @handler(*_REDUCE)
 def _lower_reduce(ctx, eqn, args):
-    axes = tuple(eqn.params["axes"])
+    where = _axis_map(eqn.invars[0].aval, args[0])
+    axes = tuple(sorted(where[a] for a in eqn.params["axes"] if where[a] is not None))
     rank = args[0].ty.rank
+    if not axes:
+        return args[0]  # a reduction over unit axes only: each output is its single input
     if sorted(axes) != list(range(rank)):
         raise UnsupportedPrimitive(
             f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",
@@ -453,13 +571,24 @@ def _lower_reduce(ctx, eqn, args):
 @handler("dot_general")
 def _lower_dot(ctx, eqn, args):
     (lc, rc), (lb, rb) = eqn.params["dimension_numbers"]
+    a, b = args
+    wa, wb = _axis_map(eqn.invars[0].aval, a), _axis_map(eqn.invars[1].aval, b)
+
+    def keep(ls, rs):
+        # Paired axes have equal sizes, so a unit axis is dropped on both sides: contracting
+        # or batching over a single index is the plain product.
+        pairs = [(wa[i], wb[j]) for i, j in zip(ls, rs)]
+        pairs = [(i, j) for i, j in pairs if i is not None and j is not None]
+        return tuple(i for i, _ in pairs), tuple(j for _, j in pairs)
+
+    lc, rc = keep(lc, rc)
+    lb, rb = keep(lb, rb)
     if lb or rb:
         raise UnsupportedPrimitive(
             "batched dot_general",
             hint="batch dimensions are not modelled; vmap the proof obligation "
             "instead, or express the contraction as matmul",
         )
-    a, b = args
     if a.ty.rank == 1 and b.ty.rank == 1 and lc == (0,) and rc == (0,):
         return ctx.prim("dot", args)
     if a.ty.rank == 2 and b.ty.rank == 1 and lc == (1,) and rc == (0,):
@@ -469,6 +598,12 @@ def _lower_dot(ctx, eqn, args):
         return ctx.prim("matvec", (ctx.bind(ctx.prim("transpose", (b,), permutation=(1, 0))), a))
     if a.ty.rank == 2 and b.ty.rank == 2 and lc == (1,) and rc == (0,):
         return ctx.prim("matmul", args)
+    if a.ty.rank == 1 and b.ty.rank == 2 and lc == (0,) and rc == (1,):
+        # `k @ q` written as `q · kᵀ`: each row of the matrix against the vector.
+        return ctx.prim("matvec", (b, a))
+    if a.ty.rank == 2 and b.ty.rank == 1 and lc == (0,) and rc == (0,):
+        # `vᵀ w`: the matrix's columns weighted by the vector, an attention read-out.
+        return ctx.prim("matvec", (ctx.bind(ctx.prim("transpose", (a,), permutation=(1, 0))), b))
     raise UnsupportedPrimitive(
         f"dot_general with contraction {lc}x{rc} on ranks ({a.ty.rank}, {b.ty.rank})",
         hint="modelled contractions: vector·vector, matrix·vector, matrix·matrix",
@@ -526,7 +661,9 @@ def _lower_call(ctx, eqn, args):
 
     name = eqn.params.get("name")
     base = _lean_name(name) if name else _lean_name(f"{ctx.name}_{eqn.primitive.name}")
-    sub = lower_closed_jaxpr(inner, base, param_names=_arg_names(inner))
+    sub = lower_closed_jaxpr(
+        inner, base, param_names=_arg_names(inner), param_types=[a.ty for a in args]
+    )
     unique = _unique_def_name(base, sub)
     if unique != base:
         sub = dataclasses.replace(sub, name=unique)
@@ -536,7 +673,7 @@ def _lower_call(ctx, eqn, args):
         return Call(sub, tuple(args), sub.result.ty)
     call = Call(sub, tuple(args), Type("tuple", ()))
     v = ctx.bind(call, "call")
-    return [Proj(v, i, type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+    return [Proj(v, i, erased_type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
 
 
 #: name -> {signature: name used}. One Python helper called at two shapes (`jnp.var` of an
@@ -671,8 +808,7 @@ def _lower_eqns(ctx, jaxpr, env: dict, name: str, source: str | None):
             if type(ov).__name__ == "DropVar":
                 continue
             declared = type_of(ov.aval)
-            unit_scalar = val.ty.rank == 0 and _is_unit_shape(declared.shape)
-            if val.ty.shape != declared.shape and not unit_scalar:
+            if val.ty.shape not in (declared.shape, _erase_units(declared.shape)):
                 raise ShapeError(
                     f"{pname} in {name}: lowered shape {val.ty} disagrees with "
                     f"jaxpr shape {declared} -- this is a Noether bug"
@@ -687,6 +823,7 @@ def lower_closed_jaxpr(
     *,
     param_names: Sequence[str] | None = None,
     source: str | None = None,
+    param_types: Sequence[Type] | None = None,
 ) -> Func:
     """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
     jaxpr = closed.jaxpr
@@ -704,7 +841,10 @@ def lower_closed_jaxpr(
             if param_names is not None and i < len(param_names)
             else f"x{i}"
         )
-        v = Var(_lean_name(stem), type_of(iv.aval))
+        # A sub-function's parameters take the types its caller's arguments were lowered at,
+        # unit axes dropped or not; a kernel's take the declared shapes.
+        ty = param_types[i] if param_types is not None else type_of(iv.aval)
+        v = Var(_lean_name(stem), ty)
         params.append(v)
         env[iv] = v
         ctx.taken.add(v.name)

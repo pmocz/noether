@@ -13,6 +13,10 @@ the prover: the statements are false.
 * An LSTM's cell state is *not* bounded: only its hidden output is.
 * EMA warmup is a running mean only *during* warmup (``ema.py``). Past it, the rate is frozen
   at ``1 - decay``.
+* A bias added to every *key* cannot change attention (``attention.py``); one added to every
+  *value* shifts the output by exactly that bias.
+* Softmax sums to 1 only for a non-empty vector (``softmax.py`` declares ``n + 1`` entries); an
+  empty one sums to 0.
 """
 
 import jax
@@ -22,7 +26,7 @@ jax.config.update("jax_enable_x64", True)
 
 import noether
 from flax import nnx
-from noether import Custom, Int, at, eq, forall_idx, ge, gt, le
+from noether import Custom, Int, Real, at, eq, forall_idx, ge, gt, le
 
 WARMUP = 1000
 
@@ -138,6 +142,41 @@ def broken_ema_update(avg, param, decay, count):
     return _ema_update(avg, param, decay, count)
 
 
+# --- attention: the key bias is dead weight, the value bias is not ---------------------------
+
+
+def attend(q, k, v):
+    out = nnx.dot_product_attention(
+        q[None, None, :], k[:, None, :], v[:, None, :], dropout_rate=0.1, deterministic=True
+    )
+    return jnp.squeeze(out, axis=(0, 1))
+
+
+def value_bias_is_irrelevant(f, q, k, v, c):
+    return [], eq(f(q, k, v + c), f(q, k, v))
+
+
+@noether.prove(
+    Custom(build=value_bias_is_irrelevant, name="value_bias_is_irrelevant",
+           extra_args={"c": Real["e"]}),
+    shapes={"q": "d", "k": ("L+1", "d"), "v": ("L+1", "e")},
+)
+def broken_attention(q, k, v):
+    return attend(q, k, v)
+
+
+# --- softmax of possibly nothing ----------------------------------------------------------------
+
+
+def sums_to_one(f, x):
+    return [], eq(noether.sum(f(x)), 1.0)
+
+
+@noether.prove(Custom(build=sums_to_one, name="sums_to_one"), shapes={"x": "n"})
+def broken_softmax(x):
+    return nnx.softmax(x)
+
+
 # --- the counterexamples ----------------------------------------------------------------------
 
 if __name__ == "__main__":
@@ -156,3 +195,7 @@ if __name__ == "__main__":
     avg, param, count = jnp.array([0.0]), jnp.array([1.0]), jnp.array(5000)
     got = _ema_update(avg, param, WARMUP / (WARMUP + 1), count)
     print("EMA at count=5000:  update =", got, "  running mean would be", 1 / (5000 + 2))
+
+    q, k, v = jnp.ones(2), jnp.eye(2), jnp.eye(2)
+    print("attention, value bias c=[5, 5]:", attend(q, k, v + 5.0), " vs ", attend(q, k, v))
+    print("softmax of an empty vector sums to", float(nnx.softmax(jnp.zeros(0)).sum()))

@@ -329,6 +329,31 @@ register(
 )
 
 
+def _vector_broadcast_shape(tys, params) -> Type:
+    (t,) = tys
+    shape = tuple(params["shape"])
+    along = 1 if params["along"] == "rows" else 0
+    if t.rank != 1 or len(shape) != 2 or t.shape[0] != shape[along]:
+        raise ShapeError(f"cannot broadcast {t} to {shape} as {params['along']}")
+    return Type(t.dtype, shape)
+
+
+for _name, _np_fn in (
+    ("rows", lambda x, *, shape, along: np.broadcast_to(x, shape)),
+    ("cols", lambda x, *, shape, along: np.broadcast_to(np.asarray(x)[:, None], shape)),
+):
+    register(
+        OpDef(
+            _name,
+            "structural",
+            _vector_broadcast_shape,
+            _np_fn,
+            (lambda n: lambda args, params: f"(Tensor.{n} {args[0]})")(_name),
+            note="a vector broadcast against a matrix: every row (or every column) is the vector",
+        )
+    )
+
+
 def _roll_shape(tys, params) -> Type:
     return tys[0]
 

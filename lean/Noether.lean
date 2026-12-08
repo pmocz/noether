@@ -5,6 +5,8 @@ import Noether.Lemmas.Positivity
 import Noether.Lemmas.Convex
 import Noether.Lemmas.Activation
 import Noether.Lemmas.Moments
+import Noether.Lemmas.Linear
+import Noether.Lemmas.Softmax
 import Noether.Scan
 import Noether.Tactic.Attr
 import Noether.Tactic.Auto

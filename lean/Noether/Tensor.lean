@@ -168,6 +168,21 @@ def elem {m : ℕ} (t : Tensor [m]) (k : Fin m) : ℝ := t (k, ())
 
 @[simp] theorem elem_def {m : ℕ} (t : Tensor [m]) (k : Fin m) : elem t k = t (k, ()) := rfl
 
+/-! ## Broadcasting a vector
+
+`b[None, :]` against an `[m, n]` matrix, as in `k + b`: every row is `b`. And `b[:, None]`:
+every column is `b`. -/
+
+def rows {m n : ℕ} (v : Tensor [n]) : Tensor [m, n] := fun i => v (i.2.1, ())
+
+def cols {m n : ℕ} (v : Tensor [m]) : Tensor [m, n] := fun i => v (i.1, ())
+
+@[simp] theorem rows_apply {m n : ℕ} (v : Tensor [n]) (i : Idx [m, n]) :
+    (rows v : Tensor [m, n]) i = v (i.2.1, ()) := rfl
+
+@[simp] theorem cols_apply {m n : ℕ} (v : Tensor [m]) (i : Idx [m, n]) :
+    (cols v : Tensor [m, n]) i = v (i.1, ()) := rfl
+
 /-! ## Contractions -/
 
 def dot {n : ℕ} (a b : Tensor [n]) : ℝ := ∑ i : Fin n, a (i, ()) * b (i, ())
