@@ -129,7 +129,7 @@ noncomputable def minimum (t : Tensor s) : ℝ := ⨅ i, t i
 
 /-! ## Rank-1 structure -/
 
-/-- Cyclic shift of a rank-1 tensor.
+/-- Cyclic shift of a rank-1 tensor, as `jnp.roll`: `(roll t k) i = t (i - k)`.
 
 Defined by composition with the permutation `rollPerm`, which is exactly what
 makes `sum_roll` a one-liner. -/
