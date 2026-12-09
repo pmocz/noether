@@ -14,8 +14,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..errors import NoetherError
-from ..ir.core import Expr, Prim, walk
-from ..ir.registry import lookup
+from ..ir.core import Expr, Var, subst
+from ..ir.guards import Site, sites
 from ..spec.prop import (
     Compare,
     Conj,
@@ -31,7 +31,7 @@ from ..spec.prop import (
 )
 from ..spec.trace import Obligation
 from ..ir.from_jaxpr import _lean_name as lean_param
-from .emit import INDENT, binders, emit_defs, emit_expr, inline, lean_type
+from .emit import INDENT, binders, emit_defs, emit_expr, inline, lean_type, scan_parts
 
 
 @dataclass(frozen=True)
@@ -113,32 +113,40 @@ def collect_side_conditions(obligation: Obligation) -> tuple[SideCondition, ...]
 
     Calls are inlined here (and only here) so that a division hidden inside a
     helper still surfaces as a hypothesis on the theorem rather than quietly
-    inheriting Lean's ``x / 0 = 0``.
+    inheriting Lean's ``x / 0 = 0``. Scan bodies are entered too: a condition
+    that depends on the loop's state is stated for every step.
     """
     root = inline(obligation.func, expand_calls=True)
     out: list[SideCondition] = []
     seen: set[str] = set()
-    for node in walk(root):
-        if not isinstance(node, Prim):
+    for site in sites(root):
+        pred = _site_pred(site)
+        if pred in seen:
             continue
-        opdef = lookup(node.op)
-        for guard in opdef.guards:
-            arg = node.args[guard.argno]
-            term = emit_expr(arg)
-            if arg.ty.rank > 0:
-                term = f"{term} : {lean_type(arg.ty)}"  # applied to `i`, as in `_value`
-            pred = guard.lean_pred(f"({term})", arg.ty.rank)
-            if pred in seen:
-                continue
-            seen.add(pred)
-            out.append(
-                SideCondition(
-                    name=f"hdom{len(out)}",
-                    lean=pred,
-                    description=guard.describe(node.op),
-                )
-            )
+        seen.add(pred)
+        out.append(
+            SideCondition(name=f"hdom{len(out)}", lean=pred, description=site.describe())
+        )
     return tuple(out)
+
+
+def _site_pred(site: Site) -> str:
+    """The site's condition, preceded by ``∀ k : Fin L,`` for each enclosing loop, with the
+    loop's state before step ``k`` and its row ``k`` of ``xs`` written in."""
+    env: dict[str, Expr] = {}
+    quants = []
+    for depth, loop in enumerate(site.loops):
+        k = f"k{depth}"
+        parts = scan_parts(subst(loop.scan, env))
+        terms = (parts.state_before(k), *parts.inputs_at(k))
+        # A variable whose name is the Lean term it stands for, so emit_expr writes the term.
+        env.update({v.name: Var(t, v.ty) for v, t in zip(loop.binders, terms)})
+        quants.append(f"∀ {k} : Fin {parts.length},")
+    arg = subst(site.arg, env)
+    term = emit_expr(arg)
+    if arg.ty.rank > 0:
+        term = f"{term} : {lean_type(arg.ty)}"  # applied to `i`, as in `_value`
+    return " ".join([*quants, site.guard.lean_pred(f"({term})", arg.ty.rank)])
 
 
 # --------------------------------------------------------------------------

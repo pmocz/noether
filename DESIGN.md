@@ -383,6 +383,15 @@ hypothesis onto the theorem:
 theorem foo (u : Tensor [n]) (h : ∀ i, u i ≠ 0) : ...
 ```
 
+A partial operation inside a `lax.scan` body gets a hypothesis too. If its
+argument depends only on loop constants, the hypothesis is hoisted as above.
+If it depends on the carry or on a row of `xs`, it is stated for every step,
+with the loop's state before step `k` written in:
+
+```lean
+(hdom0 : ∀ k0 : Fin 4, ∀ i, (Noether.iterate step (k0 : ℕ) u) i ≠ 0)
+```
+
 Alternatives: `guard="junk"` (adopt Lean's convention, weaker theorem, no
 hypothesis) or `guard="prove"` (emit as a separate obligation). Whichever is
 used, the choice appears in the ledger — a theorem with an unnoticed

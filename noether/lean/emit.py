@@ -12,6 +12,8 @@ Two rules govern this module.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ..errors import NoetherError, UnsupportedPrimitive
 from ..ir.core import (
     BOOL,
@@ -39,6 +41,7 @@ __all__ = [
     "emit_defs",
     "emit_expr",
     "emit_scan",
+    "scan_parts",
     "inline",
     "lean_literal",
     "lean_type",
@@ -132,6 +135,37 @@ def emit_scan(e: Scan) -> str:
     """A carry-only scan is ``Noether.iterate``; with per-step inputs it is
     ``Noether.scan``.  Both come with the induction principle that lifts a
     one-step invariant to the whole loop."""
+    parts = scan_parts(e)
+    if parts.xs is None:
+        return f"(Noether.iterate {parts.step} {parts.length} {parts.init})"
+    return f"(Noether.scan {parts.step} {parts.init} {parts.length} {parts.xs})"
+
+
+@dataclass(frozen=True)
+class ScanParts:
+    """The Lean pieces of a scan: its step function, initial carry, length, and its per-step
+    inputs as a ``Fin L → X`` function (``None`` for a carry-only loop), with the expressions
+    rows that make up step ``k``'s input, each a function to apply to ``k``."""
+
+    step: str
+    init: str
+    length: str
+    xs: str | None
+    rows: tuple[str, ...]
+
+    def state_before(self, k: str) -> str:
+        """The carry before step ``k`` (a ``Fin L``), as a Lean term."""
+        if self.xs is None:
+            return f"(Noether.iterate {self.step} ({k} : ℕ) {self.init})"
+        prefix = f"(fun i => {self.xs} (Fin.castLE {k}.isLt.le i))"
+        return f"(Noether.scan {self.step} {self.init} ({k} : ℕ) {prefix})"
+
+    def inputs_at(self, k: str) -> tuple[str, ...]:
+        """The body's per-step arguments at step ``k``: row ``k`` of each ``xs``."""
+        return tuple(f"({r} {k})" for r in self.rows)
+
+
+def scan_parts(e: Scan) -> ScanParts:
     consts = " ".join(emit_expr(c) for c in e.consts)
     if e.num_carry != 1:
         raise UnsupportedPrimitive(
@@ -142,7 +176,7 @@ def emit_scan(e: Scan) -> str:
     length = dim_to_lean(e.length)
     if not e.xs:
         step = f"(fun c => {e.body.name}{' ' + consts if consts else ''} c)"
-        return f"(Noether.iterate {step} {length} {init})"
+        return ScanParts(step, init, length, None, ())
     # `Noether.scan` takes its inputs as `Fin L → X`: step k reads row k of each `xs`, a real
     # when the `xs` is a vector. Several `xs` travel together as a nested pair.
     rows = []
@@ -150,14 +184,14 @@ def emit_scan(e: Scan) -> str:
         if x.ty.rank == 0:
             raise UnsupportedPrimitive("scan over a rank-0 xs")
         getter = "Tensor.elem" if x.ty.rank == 1 else "Tensor.row"
-        rows.append(f"{getter} {emit_expr(x)} k")
+        rows.append(f"{getter} {emit_expr(x)}")
     n = len(rows)
-    xs = f"(fun k => {rows[0]})" if n == 1 else f"(fun k => ({', '.join(rows)}))"
-    parts = ["x"] if n == 1 else [
-        "x" + ".2" * j + (".1" if j < n - 1 else "") for j in range(n)
-    ]
-    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c {' '.join(parts)})"
-    return f"(Noether.scan {step} {init} {length} {xs})"
+    xs = f"(fun k => {rows[0]} k)" if n == 1 else f"(fun k => ({', '.join(r + ' k' for r in rows)}))"
+    args = tuple(
+        ["x"] if n == 1 else ["x" + ".2" * j + (".1" if j < n - 1 else "") for j in range(n)]
+    )
+    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c {' '.join(args)})"
+    return ScanParts(step, init, length, xs, tuple(rows))
 
 
 # --------------------------------------------------------------------------
