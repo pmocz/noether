@@ -20,6 +20,7 @@ from .lean.theorem import (
     emit_module,
 )
 from .report import Result, Status
+from .witness import search as search_witness
 
 #: Bump when `noether_auto` changes, so cached passes are re-verified.
 TACTIC_VERSION = "6"
@@ -283,6 +284,7 @@ class Checker:
         duration: float = 0.0,
     ) -> Result:
         o = thm.obligation
+        found = search_witness(o, explicit=getattr(kernel, "witnesses", ()))
         return Result(
             kernel=kernel.name,
             property_name=o.property_name,
@@ -297,6 +299,8 @@ class Checker:
             side_conditions=tuple(sc.description for sc in thm.side_conditions),
             statement=thm.statement,
             lean_file=str(self.project.generated_file(module)),
+            witnessed=found.found,
+            witness_detail=found.detail,
         )
 
 

@@ -52,6 +52,15 @@ class Result:
     side_conditions: tuple[str, ...] = ()
     statement: str = ""
     lean_file: str | None = None
+    #: Whether an input satisfying every hypothesis was found: ``None`` when there are no
+    #: hypotheses or they could not be evaluated. See :mod:`noether.witness`.
+    witnessed: bool | None = None
+    witness_detail: str = ""
+
+    @property
+    def vacuous_risk(self) -> bool:
+        """Proved, but possibly of nothing: no input meeting the hypotheses was found."""
+        return self.status.ok and self.witnessed is False
 
     @property
     def scope(self) -> str:
@@ -71,6 +80,8 @@ class Ledger:
     unproved: list[str] = field(default_factory=list)
     fixed_shape: list[str] = field(default_factory=list)
     untested_primitives: list[str] = field(default_factory=list)
+    unwitnessed: list[str] = field(default_factory=list)
+    lean_untested: list[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -93,12 +104,22 @@ class Ledger:
         if self.unproved:
             lines.append("  UNPROVED    obligations Lean did not discharge:")
             lines += [f"                {s}" for s in self.unproved]
+        if self.unwitnessed:
+            lines.append(
+                "  VACUOUS?    proved, but no input satisfying the hypotheses was found:"
+            )
+            lines += [f"                {s}" for s in self.unwitnessed]
         if self.untested_primitives:
             lines.append(
                 "  untested    primitive models not covered by a differential test:"
             )
             lines.append("                " + ", ".join(self.untested_primitives))
-        if not (self.admitted or self.unproved):
+        if self.lean_untested:
+            lines.append(
+                "  untested    Lean definitions not evaluated against the NumPy model:"
+            )
+            lines.append("                " + ", ".join(self.lean_untested))
+        if not (self.admitted or self.unproved or self.unwitnessed):
             lines.append("  no admitted axioms, no outstanding obligations")
         return "\n".join(lines)
 
@@ -113,6 +134,8 @@ def ledger_from(results: Sequence[Result]) -> Ledger:
             led.unproved.append(f"{label} [{r.status.value}]")
         if r.status.ok and not r.symbolic:
             led.fixed_shape.append(label)
+        if r.vacuous_risk:
+            led.unwitnessed.append(label)
         for sc in r.side_conditions:
             entry = f"{r.kernel}: {sc}"
             if entry not in led.side_conditions:
@@ -131,7 +154,7 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
         src = group[0].source or ""
         lines.append(f"{kernel}  {_dim(src)}")
         for r in group:
-            mark = _SYMBOL[r.status]
+            mark = "?" if r.vacuous_risk else _SYMBOL[r.status]
             timing = "cached" if r.cached else f"{r.duration:.1f}s"
             lines.append(
                 f"  {mark} {r.property_name:<{width}}  ({r.scope}){'':<2}{timing}"
@@ -139,17 +162,18 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
             if r.detail and (verbose or not r.status.ok):
                 for dl in r.detail.strip().splitlines():
                     lines.append(f"      {dl}")
+            if r.witness_detail and (verbose or r.vacuous_risk):
+                lines.append(f"      {r.witness_detail}")
             if verbose and r.statement:
                 for sl in r.statement.strip().splitlines():
                     lines.append(f"      | {sl}")
         lines.append("")
 
-    counts: dict[Status, int] = {}
+    counts: dict[str, int] = {}
     for r in results:
-        counts[r.status] = counts.get(r.status, 0) + 1
-    summary = ", ".join(
-        f"{n} {s.value}" for s, n in sorted(counts.items(), key=lambda kv: kv[0].value)
-    )
+        key = "possibly vacuous" if r.vacuous_risk else r.status.value
+        counts[key] = counts.get(key, 0) + 1
+    summary = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
     lines.append(summary or "nothing to check")
     return "\n".join(lines)
 
@@ -159,4 +183,4 @@ def _dim(text: str) -> str:
 
 
 def exit_code(results: Sequence[Result]) -> int:
-    return 0 if all(r.status.ok for r in results) else 1
+    return 0 if all(r.status.ok and not r.vacuous_risk for r in results) else 1

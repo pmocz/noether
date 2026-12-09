@@ -101,6 +101,11 @@ class NoetherItem(pytest.Item):
                 f"{result.property_name}: {result.status.value}\n{result.detail}\n\n"
                 f"statement:\n{result.statement}"
             )
+        if result.vacuous_risk:
+            raise NoetherProofError(
+                f"{result.property_name}: proved, possibly vacuously\n{result.witness_detail}\n\n"
+                f"statement:\n{result.statement}"
+            )
 
     def repr_failure(self, excinfo, style=None):
         if isinstance(excinfo.value, NoetherProofError):

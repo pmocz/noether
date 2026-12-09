@@ -1,5 +1,6 @@
 import Noether.Index
 import Noether.Tensor
+import Noether.Eval
 import Noether.Lemmas.Sum
 import Noether.Lemmas.Positivity
 import Noether.Lemmas.Convex

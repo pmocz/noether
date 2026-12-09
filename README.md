@@ -69,11 +69,23 @@ bug class that eats days.
 
 There is a second trusted layer: the **primitive model**. Noether asserts,
 without proof, that its `mul` means what `lax.mul_p` means. `noether validate`
-attacks that half automatically by differentially testing the lowered IR against
-JAX itself on random inputs *and random sizes*.
+tests it in two steps. It runs the lowered IR against JAX on random inputs *and
+random sizes*. Then, for every operation a kernel uses, it asks Lean to prove
+that the operation's Lean definition, applied to literal tensors of small
+rationals, gives what JAX gives. An equation that reduces to `False` means the
+theorems are about a different program. Operations with no exact rational
+evaluation (`exp`, `sqrt`, ...) are listed as untested.
+
+A theorem is only as strong as its hypotheses. If they contradict each other,
+Lean proves the theorem and it says nothing. So `noether check` looks for an
+input that satisfies every hypothesis, the `assume` clauses and the domain
+conditions alike, and reports a proof it can't find one for as `?`, possibly
+vacuous, not `✓`. Supply a witness with `prove(..., witness={...})` when the
+search misses one.
 
 `noether status` prints the full ledger — admitted axioms, domain hypotheses,
-unproved obligations, fixed-shape-only results. Nothing hides behind the tick.
+unproved obligations, fixed-shape-only results, possibly vacuous theorems.
+Nothing hides behind the tick.
 
 ---
 

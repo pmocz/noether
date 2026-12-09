@@ -17,6 +17,7 @@ from .errors import LeanNotFound, NoetherError
 from .lean.project import find_lake
 from .report import exit_code, ledger_from, render
 from .validate import ops_used, untested_primitives, validate
+from . import lean_eval
 
 
 def _load(paths: Sequence[str]) -> list[KernelSpec]:
@@ -107,6 +108,7 @@ def cmd_status(args) -> int:
         except NoetherError:
             pass
     ledger.untested_primitives = untested_primitives(sorted(covered))
+    ledger.lean_untested = sorted(lean_eval.plan(_obligations(kernels)).skipped)
     print(ledger.render())
     return exit_code(results)
 
@@ -133,7 +135,60 @@ def cmd_validate(args) -> int:
         if not failures
         else f"{failures} kernel(s) disagree with JAX -- this is a Noether bug."
     )
+    if not args.no_lean:
+        failures += _validate_lean(kernels)
     return 1 if failures else 0
+
+
+def _obligations(kernels: Sequence[KernelSpec]) -> list:
+    import jax
+
+    out = []
+    for kernel in kernels:
+        try:
+            with jax.enable_x64(kernel.x64):
+                out.extend(kernel.build_obligations())
+        except NoetherError:
+            pass
+    return out
+
+
+def _validate_lean(kernels: Sequence[KernelSpec]) -> int:
+    """Evaluate each operation's Lean definition against the NumPy model; the number of
+    operations whose Lean definition disagrees."""
+    from .lean.driver import LeanDriver
+    from .lean.project import LeanProject, default_root
+
+    print()
+    found = lean_eval.plan(_obligations(kernels))
+    if not LeanDriver.available():
+        print("Lean not available: the Lean definitions were not evaluated.")
+        return 0
+    project = LeanProject(default_root())
+    path = project.root / ".lake" / "noether" / "LeanEval.lean"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    outcomes = lean_eval.run(found.cases, LeanDriver(project), path)
+    mark = {lean_eval.AGREES: "✓", lean_eval.DISAGREES: "✗", lean_eval.INCONCLUSIVE: "?"}
+    for o in outcomes:
+        print(f"  {mark[o.status]} {o.label}")
+        if o.detail:
+            print(f"      {o.detail}")
+    for op, why in sorted(found.skipped.items()):
+        print(f"  - {op}: not evaluated ({why})")
+    bad = sorted({o.op for o in outcomes if o.status == lean_eval.DISAGREES})
+    unsure = sorted({o.op for o in outcomes if o.status == lean_eval.INCONCLUSIVE})
+    print()
+    if bad:
+        print(
+            f"The Lean definitions of {', '.join(bad)} disagree with JAX: theorems that use "
+            "them are about a different program. This is a Noether bug."
+        )
+    else:
+        agreed = sum(o.status == lean_eval.AGREES for o in outcomes)
+        print(f"The Lean definitions agree with JAX on {agreed} operation instance(s).")
+    if unsure:
+        print(f"Lean could not evaluate {', '.join(unsure)}; those definitions are untested.")
+    return len(bad)
 
 
 def cmd_init(args) -> int:
@@ -198,10 +253,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     v = add_paths(
         sub.add_parser(
-            "validate", help="differentially test the IR lowering against JAX"
+            "validate",
+            help="differentially test the IR lowering and the Lean definitions against JAX",
         )
     )
     v.add_argument("--seed", type=int, default=0)
+    v.add_argument(
+        "--no-lean",
+        action="store_true",
+        help="skip evaluating the Lean definitions against the NumPy model",
+    )
     v.set_defaults(func=cmd_validate)
 
     i = sub.add_parser("init", help="create and build the Lean project")

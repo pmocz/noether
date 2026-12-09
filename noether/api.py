@@ -32,6 +32,8 @@ class KernelSpec:
     specs: Mapping[str, ArraySpec]
     source: str | None
     admitted: frozenset[str] = frozenset()
+    #: Inputs the user says satisfy the hypotheses, tried before the sampled ones.
+    witnesses: tuple[Mapping[str, Any], ...] = ()
     #: `jax_enable_x64` where the kernel was defined. It is global, so a file that turns it on
     #: would otherwise change how every kernel checked after it is traced (float32 constants
     #: become float64 ones, and the statements, and their hashes, change with them).
@@ -66,6 +68,7 @@ def prove(
     shapes: Mapping[str, Any] | None = None,
     assume: Sequence[Callable] = (),
     admit: Sequence[str] = (),
+    witness: Mapping[str, Any] | Sequence[Mapping[str, Any]] = (),
     **kwargs,
 ) -> Callable:
     """Attach proof obligations to a JAX kernel.
@@ -99,6 +102,11 @@ def prove(
 
     They are recorded in the trust ledger: a theorem that silently depends on
     an unnoticed hypothesis is the classic way to fool yourself.
+
+    ``witness`` gives an input that satisfies the hypotheses, as a map from parameter (or
+    dimension) name to value, or a list of such maps. Every theorem with hypotheses is searched
+    for such an input, since contradictory hypotheses make a theorem vacuous; supply one when
+    the search cannot find it, e.g. ``witness={"u": 1.0, "n": 3}``.
 
     ``admit`` names theorems to accept without proof.  They are recorded in the
     trust ledger permanently; this is an escape hatch, not a shortcut.
@@ -139,6 +147,7 @@ def prove(
             specs=specs,
             source=source_of(fn),
             admitted=frozenset(admit),
+            witnesses=(witness,) if isinstance(witness, Mapping) else tuple(witness),
             x64=bool(jax.config.jax_enable_x64),
         )
         _REGISTRY.append(spec)
