@@ -27,7 +27,6 @@ theorem layernorm_scale_invariant_without_eps {n : ℕ} (x : Tensor [n]) (eps : 
   rcases eq_or_ne (Real.sqrt w) 0 with h | h
   · simp [h]
   · field_simp
-    ring
 
 
 -- noether: layernorm_mean_square_at_most_one stmt-hash=e8573cfbe492

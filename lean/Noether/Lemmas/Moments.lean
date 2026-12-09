@@ -39,6 +39,11 @@ theorem mean_eq (t : Tensor s) : t.mean = t.sum / N := rfl
     rw [h, this]; simp
   · field_simp
 
+/-- `card_mul_mean` for a vector, whose count `simp` has already turned into `n`. -/
+@[noether_simp] theorem len_mul_mean {n : ℕ} (t : Tensor [n]) : (n : ℝ) * t.mean = t.sum := by
+  have := card_mul_mean t
+  rwa [card_idx_vec] at this
+
 theorem sum_sq_expand (t : Tensor s) (c : ℝ) :
     (map (fun x => x ^ 2) (t + replicate c)).sum =
       (map (fun x => x ^ 2) t).sum + 2 * c * t.sum + N * c ^ 2 := by
