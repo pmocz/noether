@@ -37,14 +37,14 @@ theorem Idx.sum_cons {n : ℕ} {s : Shape} (f : Idx (n :: s) → ℝ) :
 
 theorem Idx.sum_nil (f : Idx [] → ℝ) : ∑ i, f i = f () := by
   show ∑ i : Unit, f i = f ()
-  simp
+  exact Fintype.sum_unique (ι := Unit) f
 
 theorem Idx.prod_cons {n : ℕ} {s : Shape} (f : Idx (n :: s) → ℝ) :
     ∏ i, f i = ∏ a : Fin n, ∏ b : Idx s, f (a, b) := Fintype.prod_prod_type f
 
 theorem Idx.prod_nil (f : Idx [] → ℝ) : ∏ i, f i = f () := by
   show ∏ i : Unit, f i = f ()
-  simp
+  exact Fintype.prod_unique (ι := Unit) f
 
 theorem Idx.card : (s : Shape) → Fintype.card (Idx s) = s.prod
   | [] => rfl

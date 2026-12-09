@@ -17,7 +17,7 @@ namespace Noether
 abbrev Shape := List ℕ
 
 /-- Index set of a shape: `Idx [] = Unit`, `Idx (n :: s) = Fin n × Idx s`. -/
-def Idx : Shape → Type
+@[implicit_reducible] def Idx : Shape → Type
   | [] => Unit
   | n :: s => Fin n × Idx s
 
@@ -59,15 +59,20 @@ def rollPerm : (n : ℕ) → ℤ → Equiv.Perm (Fin n)
   cases n with
   | zero => rfl
   | succ m =>
-    ext i
-    simp [rollPerm]
+    apply Equiv.ext
+    intro i
+    show (show ZMod (m + 1) from i) + -((0 : ℤ) : ZMod (m + 1)) = i
+    rw [Int.cast_zero, neg_zero, add_zero]
 
 theorem rollPerm_add (n : ℕ) (j k : ℤ) :
     (rollPerm n j).trans (rollPerm n k) = rollPerm n (j + k) := by
   cases n with
   | zero => exact Subsingleton.elim _ _
   | succ m =>
-    ext i
-    simp [rollPerm, add_assoc, Int.cast_add, add_comm (-(k : ZMod (m + 1)))]
+    apply Equiv.ext
+    intro i
+    show (show ZMod (m + 1) from i) + -(j : ZMod (m + 1)) + -(k : ZMod (m + 1))
+      = (show ZMod (m + 1) from i) + -((j + k : ℤ) : ZMod (m + 1))
+    rw [Int.cast_add, neg_add, add_assoc]
 
 end Noether

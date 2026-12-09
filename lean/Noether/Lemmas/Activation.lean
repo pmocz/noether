@@ -69,7 +69,7 @@ less than one. -/
 theorem lstm_cell_abs_le (a b c d : ℝ) :
     |sigmoid a * c + sigmoid b * Real.tanh d| ≤ |c| + 1 := by
   calc |sigmoid a * c + sigmoid b * Real.tanh d|
-      ≤ |sigmoid a * c| + |sigmoid b * Real.tanh d| := abs_add _ _
+      ≤ |sigmoid a * c| + |sigmoid b * Real.tanh d| := abs_add_le _ _
     _ = sigmoid a * |c| + sigmoid b * |Real.tanh d| := by
         rw [abs_mul, abs_mul, abs_of_pos (sigmoid_pos a), abs_of_pos (sigmoid_pos b)]
     _ ≤ 1 * |c| + 1 * 1 := by

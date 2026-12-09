@@ -185,6 +185,7 @@ macro "noether_ratio" : tactic =>
                 (apply ne_of_gt; nlinarith))]; nlinarith)
           | (rw [div_le_div_iff₀ (by first | positivity | nlinarith) (by first | positivity | nlinarith)];
              nlinarith)
+          | (field_simp; done)
           | (field_simp; ring1)
           -- one fraction against zero: a polynomial in signed atoms, all one sign
           | (field_simp
@@ -267,9 +268,7 @@ macro "noether_auto" : tactic =>
        -- rational identities: clear the denominators, which the side conditions say are nonzero
        | (try subst_vars
           try simp only [noether_simp] at *
-          field_simp
-          ring1
-          done)
+          first | (field_simp; done) | (field_simp; ring1; done))
        -- scalar ratios, roots, min and max
        | (noether_ratio; done)
        -- time loops

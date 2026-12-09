@@ -25,7 +25,9 @@ def iterate (f : C → C) : ℕ → C → C
 
 @[simp] theorem iterate_zero (f : C → C) (c : C) : iterate f 0 c = c := rfl
 
-@[simp] theorem iterate_succ (f : C → C) (n : ℕ) (c : C) :
+/-- Not `@[simp]`: `simp` matches a literal step count against `n + 1`, so it would unroll a
+thousand-step loop one step at a time instead of leaving it to `iterate_preserves`. -/
+theorem iterate_succ (f : C → C) (n : ℕ) (c : C) :
     iterate f (n + 1) c = f (iterate f n c) := rfl
 
 /-- **Loop invariance.**  If `P` survives one step, it survives `n` steps. -/

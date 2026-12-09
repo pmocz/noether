@@ -45,7 +45,6 @@ theorem warmup_rate_after {d c W : ℝ} (hd0 : 0 ≤ d) (hd1 : d < 1) (hW : 0 < 
   have hpos : 0 < 1 + c * (d / ((1 - d) * W)) := by nlinarith [mul_nonneg hc0 hk]
   have e : (1 - d) * (1 + c * (d / ((1 - d) * W))) = 1 - d + c * d / W := by
     field_simp
-    ring
   have hd : d ≤ c * d / W := by
     rw [le_div_iff₀ hW]; nlinarith
   rw [div_le_iff₀ hpos, e]
@@ -59,9 +58,10 @@ theorem warmup_rate_running_mean {c W : ℝ} (hW : 0 < W) (hc0 : 0 ≤ c) (hc : 
   have hW1 : (W + 1) ≠ 0 := by positivity
   have hk : (W / (W + 1)) / ((1 - W / (W + 1)) * W) = 1 := by
     field_simp
+    ring
   rw [hk, mul_one]
   apply max_eq_right
-  have e : 1 - W / (W + 1) = 1 / (W + 1) := by field_simp
+  have e : 1 - W / (W + 1) = 1 / (W + 1) := by field_simp; ring
   rw [e]
   exact one_div_le_one_div_of_le (by linarith) (by linarith)
 

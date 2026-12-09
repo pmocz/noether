@@ -25,33 +25,27 @@ namespace Noether
 real: a theorem that mentions it holds for every value it could take. -/
 opaque nan : ℝ
 
-/-- A real tensor of shape `s`. -/
-def Tensor (s : Shape) : Type := Idx s → ℝ
+/-- A real tensor of shape `s`. An `abbrev`, so that `simp` sees a function when it matches a
+lemma about `f i` against `t i`. -/
+abbrev Tensor (s : Shape) : Type := Idx s → ℝ
 
 namespace Tensor
 
 variable {s : Shape}
 
--- `ℝ` is noncomputable in Mathlib, so the pointwise algebra is too.  Tensors
--- exist to be reasoned about, not evaluated; `Noether/Float.lean` is where a
--- computable mirror would go.
-noncomputable instance : Add (Tensor s) := inferInstanceAs (Add (Idx s → ℝ))
-noncomputable instance : Sub (Tensor s) := inferInstanceAs (Sub (Idx s → ℝ))
-noncomputable instance : Mul (Tensor s) := inferInstanceAs (Mul (Idx s → ℝ))
-noncomputable instance : Div (Tensor s) := inferInstanceAs (Div (Idx s → ℝ))
-noncomputable instance : Neg (Tensor s) := inferInstanceAs (Neg (Idx s → ℝ))
-noncomputable instance : Zero (Tensor s) := inferInstanceAs (Zero (Idx s → ℝ))
-noncomputable instance : One (Tensor s) := inferInstanceAs (One (Idx s → ℝ))
-noncomputable instance : SMul ℝ (Tensor s) := inferInstanceAs (SMul ℝ (Idx s → ℝ))
-noncomputable instance : Inhabited (Tensor s) := ⟨fun _ => 0⟩
+-- `Tensor s` is reducible to `Idx s → ℝ`, so its pointwise algebra is Mathlib's `Pi` instances
+-- and every `Pi` lemma applies. They are noncomputable, as `ℝ` is; `Noether/Float.lean` is where
+-- a computable mirror would go.
 
-@[simp] theorem add_apply (a b : Tensor s) (i) : (a + b) i = a i + b i := rfl
-@[simp] theorem sub_apply (a b : Tensor s) (i) : (a - b) i = a i - b i := rfl
-@[simp] theorem mul_apply (a b : Tensor s) (i) : (a * b) i = a i * b i := rfl
-@[simp] theorem div_apply (a b : Tensor s) (i) : (a / b) i = a i / b i := rfl
-@[simp] theorem neg_apply (a : Tensor s) (i) : (-a) i = -(a i) := rfl
-@[simp] theorem zero_apply (i : Idx s) : (0 : Tensor s) i = 0 := rfl
-@[simp] theorem smul_apply (c : ℝ) (a : Tensor s) (i) : (c • a) i = c * a i := rfl
+-- Stated over any index type, as `Pi.add_apply` is: a goal at a concrete shape carries the
+-- unfolded type `Fin n × Unit → ℝ`, which does not unify with `Tensor ?s`.
+@[simp] theorem add_apply {ι : Type} (a b : ι → ℝ) (i) : (a + b) i = a i + b i := rfl
+@[simp] theorem sub_apply {ι : Type} (a b : ι → ℝ) (i) : (a - b) i = a i - b i := rfl
+@[simp] theorem mul_apply {ι : Type} (a b : ι → ℝ) (i) : (a * b) i = a i * b i := rfl
+@[simp] theorem div_apply {ι : Type} (a b : ι → ℝ) (i) : (a / b) i = a i / b i := rfl
+@[simp] theorem neg_apply {ι : Type} (a : ι → ℝ) (i) : (-a) i = -(a i) := rfl
+@[simp] theorem zero_apply {ι : Type} (i : ι) : (0 : ι → ℝ) i = 0 := rfl
+@[simp] theorem smul_apply {ι : Type} (c : ℝ) (a : ι → ℝ) (i) : (c • a) i = c * a i := rfl
 
 theorem ext_iff {a b : Tensor s} : a = b ↔ ∀ i, a i = b i := funext_iff
 
@@ -60,16 +54,16 @@ theorem ext_iff {a b : Tensor s} : a = b ↔ ∀ i, a i = b i := funext_iff
 /-! ## Construction and mapping -/
 
 /-- The constant tensor -- what a scalar broadcast lowers to. -/
-def replicate (c : ℝ) : Tensor s := fun _ => c
+@[implicit_reducible] def replicate (c : ℝ) : Tensor s := fun _ => c
 
 /-- Pointwise application of a real function. -/
-def map (f : ℝ → ℝ) (t : Tensor s) : Tensor s := fun i => f (t i)
+@[implicit_reducible] def map (f : ℝ → ℝ) (t : Tensor s) : Tensor s := fun i => f (t i)
 
 /-- Pointwise application of a binary real function. -/
-def map₂ (f : ℝ → ℝ → ℝ) (a b : Tensor s) : Tensor s := fun i => f (a i) (b i)
+@[implicit_reducible] def map₂ (f : ℝ → ℝ → ℝ) (a b : Tensor s) : Tensor s := fun i => f (a i) (b i)
 
 /-- Cast of an integer-valued tensor; integers are modelled as reals throughout. -/
-def ofInt (t : Tensor s) : Tensor s := t
+@[implicit_reducible] def ofInt (t : Tensor s) : Tensor s := t
 
 @[simp] theorem replicate_apply (c : ℝ) (i : Idx s) : (replicate c : Tensor s) i = c := rfl
 @[simp] theorem map_apply (f : ℝ → ℝ) (t : Tensor s) (i) : map f t i = f (t i) := rfl
@@ -80,21 +74,21 @@ def ofInt (t : Tensor s) : Tensor s := t
 /-! ## Masks and selection -/
 
 /-- A boolean mask over the index set. -/
-def Mask (s : Shape) : Type := Idx s → Bool
+@[implicit_reducible] def Mask (s : Shape) : Type := Idx s → Bool
 
 /-- Pointwise comparison producing a mask. -/
-def cmp₂ (r : ℝ → ℝ → Prop) [DecidableRel r] (a b : Tensor s) : Mask s :=
+@[implicit_reducible] def cmp₂ (r : ℝ → ℝ → Prop) [DecidableRel r] (a b : Tensor s) : Mask s :=
   fun i => decide (r (a i) (b i))
 
 /-- Pointwise conjunction and disjunction of masks. -/
-def mand (a b : Mask s) : Mask s := fun i => a i && b i
-def mor (a b : Mask s) : Mask s := fun i => a i || b i
+@[implicit_reducible] def mand (a b : Mask s) : Mask s := fun i => a i && b i
+@[implicit_reducible] def mor (a b : Mask s) : Mask s := fun i => a i || b i
 
 /-- `jnp.isfinite` in the real model, where every value is finite. -/
-def allTrue (_t : Tensor s) : Mask s := fun _ => true
+@[implicit_reducible] def allTrue (_t : Tensor s) : Mask s := fun _ => true
 
 /-- A scalar Bool broadcast to a mask: what `isclose` of two constants becomes under `where`. -/
-def replicateMask (b : Bool) : Mask s := fun _ => b
+@[implicit_reducible] def replicateMask (b : Bool) : Mask s := fun _ => b
 
 @[simp] theorem replicateMask_apply (b : Bool) (i : Idx s) : (replicateMask b : Mask s) i = b := rfl
 @[simp] theorem mand_apply (a b : Mask s) (i) : mand a b i = (a i && b i) := rfl
@@ -104,7 +98,7 @@ def replicateMask (b : Bool) : Mask s := fun _ => b
     cmp₂ r a b i = decide (r (a i) (b i)) := rfl
 
 /-- `select m a b` takes from `a` where the mask holds, from `b` otherwise. -/
-def select (m : Mask s) (a b : Tensor s) : Tensor s := fun i => if m i then a i else b i
+@[implicit_reducible] def select (m : Mask s) (a b : Tensor s) : Tensor s := fun i => if m i then a i else b i
 
 @[simp] theorem select_apply (m : Mask s) (a b : Tensor s) (i) :
     select m a b i = if m i then a i else b i := rfl
@@ -133,7 +127,7 @@ noncomputable def minimum (t : Tensor s) : ℝ := ⨅ i, t i
 
 Defined by composition with the permutation `rollPerm`, which is exactly what
 makes `sum_roll` a one-liner. -/
-def roll {n : ℕ} (t : Tensor [n]) (k : ℤ) : Tensor [n] :=
+@[implicit_reducible] def roll {n : ℕ} (t : Tensor [n]) (k : ℤ) : Tensor [n] :=
   fun i => t (rollPerm n k i.1, i.2)
 
 /-- First difference, `(diff t) i = t (i+1) - t i`. -/
@@ -158,10 +152,10 @@ def append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) : Tensor [n + m] :=
 What `lax.scan` feeds each step: the slice of its `xs` along the leading axis. -/
 
 /-- Row `k` of a tensor, along its leading axis. -/
-def row {m : ℕ} {s : Shape} (t : Tensor (m :: s)) (k : Fin m) : Tensor s := fun i => t (k, i)
+@[implicit_reducible] def row {m : ℕ} {s : Shape} (t : Tensor (m :: s)) (k : Fin m) : Tensor s := fun i => t (k, i)
 
 /-- Element `k` of a rank-1 tensor, as a real: a scan step's input when `xs` is a vector. -/
-def elem {m : ℕ} (t : Tensor [m]) (k : Fin m) : ℝ := t (k, ())
+@[implicit_reducible] def elem {m : ℕ} (t : Tensor [m]) (k : Fin m) : ℝ := t (k, ())
 
 @[simp] theorem row_apply {m : ℕ} {s : Shape} (t : Tensor (m :: s)) (k : Fin m) (i : Idx s) :
     row t k i = t (k, i) := rfl
@@ -173,9 +167,9 @@ def elem {m : ℕ} (t : Tensor [m]) (k : Fin m) : ℝ := t (k, ())
 `b[None, :]` against an `[m, n]` matrix, as in `k + b`: every row is `b`. And `b[:, None]`:
 every column is `b`. -/
 
-def rows {m n : ℕ} (v : Tensor [n]) : Tensor [m, n] := fun i => v (i.2.1, ())
+@[implicit_reducible] def rows {m n : ℕ} (v : Tensor [n]) : Tensor [m, n] := fun i => v (i.2.1, ())
 
-def cols {m n : ℕ} (v : Tensor [m]) : Tensor [m, n] := fun i => v (i.1, ())
+@[implicit_reducible] def cols {m n : ℕ} (v : Tensor [m]) : Tensor [m, n] := fun i => v (i.1, ())
 
 @[simp] theorem rows_apply {m n : ℕ} (v : Tensor [n]) (i : Idx [m, n]) :
     (rows v : Tensor [m, n]) i = v (i.2.1, ()) := rfl
@@ -193,7 +187,7 @@ def matvec {m n : ℕ} (a : Tensor [m, n]) (v : Tensor [n]) : Tensor [m] :=
 def matmul {m k n : ℕ} (a : Tensor [m, k]) (b : Tensor [k, n]) : Tensor [m, n] :=
   fun i => ∑ j : Fin k, a (i.1, j, ()) * b (j, i.2.1, ())
 
-def transpose {m n : ℕ} (a : Tensor [m, n]) : Tensor [n, m] :=
+@[implicit_reducible] def transpose {m n : ℕ} (a : Tensor [m, n]) : Tensor [n, m] :=
   fun i => a (i.2.1, i.1, ())
 
 end Tensor

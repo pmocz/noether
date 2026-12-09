@@ -288,6 +288,6 @@ trust model and the open questions.
 
 ## Requirements
 
-Python ≥ 3.10 · JAX ≥ 0.6 · NumPy ≥ 1.24 · Lean `leanprover/lean4:v4.22.0` with
+Python ≥ 3.10 · JAX ≥ 0.6 · NumPy ≥ 1.24 · Lean `leanprover/lean4:v4.36.0` with
 matching Mathlib (pinned in `lean/lean-toolchain` and `lean/lake-manifest.json`;
 the proof cache keys on both, so upgrading either re-verifies everything).

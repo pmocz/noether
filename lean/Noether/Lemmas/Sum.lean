@@ -59,7 +59,7 @@ theorem roll_eq_comp {n : ℕ} (t : Tensor [n]) (k : ℤ) :
 `Finset.sum` over a `Fintype` does not care about permutations. -/
 @[noether_simp] theorem sum_roll {n : ℕ} (t : Tensor [n]) (k : ℤ) :
     (t.roll k).sum = t.sum := by
-  rw [roll_eq_comp, sum, sum]
+  rw [roll_eq_comp]
   exact Equiv.sum_comp _ t
 
 @[simp] theorem roll_zero {n : ℕ} (t : Tensor [n]) : t.roll 0 = t := by
@@ -73,10 +73,9 @@ and `(u.roll (-1)).roll 1` on the other, which are equal but not syntactically s
 @[noether_equiv] theorem roll_roll {n : ℕ} (t : Tensor [n]) (j k : ℤ) :
     (t.roll j).roll k = t.roll (k + j) := by
   funext i
-  simp only [roll]
-  congr 1
-  have := congrArg (fun e => Equiv.toFun e i.1) (rollPerm_add n k j)
-  simpa [Equiv.trans] using this
+  show t ((rollPerm n j) ((rollPerm n k) i.1), i.2) = t ((rollPerm n (k + j)) i.1, i.2)
+  rw [← rollPerm_add n k j]
+  rfl
 
 /-! ## `roll` commutes with the pointwise algebra
 
@@ -132,7 +131,8 @@ attribute [noether_simp] Noether.Tensor.row_apply Noether.Tensor.elem_def
 namespace Noether.Tensor
 
 @[noether_simp] theorem card_idx_vec (n : ℕ) : Fintype.card (Idx [n]) = n := by
-  simp [Idx]
+  show Fintype.card (Fin n × Unit) = n
+  simp
 
 theorem sum_vec {n : ℕ} (t : Tensor [n]) : t.sum = ∑ k : Fin n, t (k, ()) := by
   unfold sum

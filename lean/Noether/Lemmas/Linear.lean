@@ -17,7 +17,9 @@ variable {m n r : ℕ}
 theorem matvec_transpose_add (a b : Tensor [m, n]) (x : Tensor [m]) :
     matvec (transpose (a + b)) x = matvec (transpose a) x + matvec (transpose b) x := by
   ext i
-  simp only [matvec, transpose, add_apply, add_mul, sum_add_distrib]
+  simp only [matvec, transpose, add_apply]
+  rw [← sum_add_distrib]
+  exact sum_congr rfl fun j _ => add_mul _ _ _
 
 /-- `x @ (A @ B) = (x @ A) @ B`. -/
 theorem matvec_transpose_matmul (a : Tensor [m, r]) (b : Tensor [r, n]) (x : Tensor [m]) :
@@ -33,6 +35,8 @@ theorem matvec_transpose_matmul (a : Tensor [m, r]) (b : Tensor [r, n]) (x : Ten
 theorem matvec_add_rows (k : Tensor [m, n]) (b q : Tensor [n]) :
     matvec (k + rows b) q = matvec k q + replicate (dot b q) := by
   ext i
-  simp only [matvec, dot, add_apply, rows_apply, replicate_apply, add_mul, sum_add_distrib]
+  simp only [matvec, dot, add_apply, replicate_apply]
+  rw [← sum_add_distrib]
+  exact sum_congr rfl fun j _ => add_mul _ _ _
 
 end Noether.Tensor

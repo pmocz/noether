@@ -109,11 +109,11 @@ elab "noether_deriv_step" : tactic => do
     run (← `(tactic| exact hasDerivAt_id' _))
   else
     match body.getAppFn.constName? with
-    | some ``HAdd.hAdd => run (← `(tactic| apply HasDerivAt.add))
-    | some ``HSub.hSub => run (← `(tactic| apply HasDerivAt.sub))
-    | some ``HMul.hMul => run (← `(tactic| apply HasDerivAt.mul))
-    | some ``HDiv.hDiv => run (← `(tactic| apply HasDerivAt.div))
-    | some ``Neg.neg => run (← `(tactic| apply HasDerivAt.neg))
+    | some ``HAdd.hAdd => run (← `(tactic| apply HasDerivAt.fun_add))
+    | some ``HSub.hSub => run (← `(tactic| apply HasDerivAt.fun_sub))
+    | some ``HMul.hMul => run (← `(tactic| apply HasDerivAt.fun_mul))
+    | some ``HDiv.hDiv => run (← `(tactic| apply HasDerivAt.fun_div))
+    | some ``Neg.neg => run (← `(tactic| apply HasDerivAt.fun_neg))
     | some ``Real.exp => run (← `(tactic| apply HasDerivAt.exp))
     | some ``Real.log => run (← `(tactic| apply HasDerivAt.log))
     | some ``Real.sqrt => run (← `(tactic| apply HasDerivAt.sqrt))
@@ -122,7 +122,7 @@ elab "noether_deriv_step" : tactic => do
       if pargs[5]!.hasLooseBVars then
         throwError "noether_deriv_step: a power whose exponent varies"
       if pargs[1]!.isConstOf ``Nat then
-        run (← `(tactic| apply HasDerivAt.pow))
+        run (← `(tactic| apply HasDerivAt.fun_pow))
       else
         run (← `(tactic| apply HasDerivAt.rpow_const))
     | some ``Max.max => run (← `(tactic|
