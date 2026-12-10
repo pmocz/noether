@@ -166,7 +166,10 @@ _elementwise_binary("mul", np.multiply, "*")
 _elementwise_binary("div", np.divide, "/", guards=[Guard("nonzero", 1)])
 _elementwise_binary("max", np.maximum, lean_fn="max")
 _elementwise_binary("min", np.minimum, lean_fn="min")
-_elementwise_binary("pow", np.power, lean_fn="(· ^ ·)")
+# Mathlib's `Real.rpow` is finite where JAX's `pow` is not: a negative base with a fractional
+# exponent (JAX: NaN) and a zero base with a negative one (JAX: inf). Over a positive base the
+# two agree, so that is the side condition. Integer exponents lower to `integer_pow` instead.
+_elementwise_binary("pow", np.power, lean_fn="(· ^ ·)", guards=[Guard("pos", 0)])
 
 _elementwise_unary("neg", np.negative, "(fun x => -x)")
 _elementwise_unary("abs", np.abs, "abs")

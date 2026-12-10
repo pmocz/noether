@@ -67,6 +67,13 @@ theorem Pos.replicate_mul {c : ℝ} {t : Tensor s} (hc : 0 < c) (ht : Pos t) :
 theorem Pos.roll {t : Tensor [n]} (ht : Pos t) (k : ℤ) : Pos (t.roll k) :=
   fun _ => ht _
 
+/-- `pow` over a positive base, the domain its side condition asks for, keeps it positive. -/
+theorem Pos.rpow {a b : Tensor s} (ha : Pos a) : Pos (map₂ (fun x y => x ^ y) a b) :=
+  fun i => Real.rpow_pos_of_pos (ha i) _
+
+theorem Nonneg.rpow {a b : Tensor s} (ha : Nonneg a) : Nonneg (map₂ (fun x y => x ^ y) a b) :=
+  fun i => Real.rpow_nonneg (ha i) _
+
 
 /-! ## Consequences -/
 

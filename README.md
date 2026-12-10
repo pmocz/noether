@@ -61,6 +61,7 @@ single most important thing to understand before trusting a green tick.
 | `+` is associative | Reduction order, `jnp.sum` tree-reduction, GPU nondeterminism |
 | No NaN/Inf | `0/0`, `inf - inf`, propagation through `select` |
 | ℝ division | Lean defines `x/0 = 0`; JAX gives `inf` — so division emits a hypothesis |
+| ℝ power | Mathlib's `x ^ y` is finite for `x ≤ 0`; JAX gives NaN or `inf` — so `pow` emits a positive-base hypothesis (`x ** 2` and other integer powers need none) |
 
 A conservation proof says the *algorithm* conserves. Real `float32` execution
 still drifts by O(ε·n). That is a useful statement anyway: it cleanly separates
@@ -261,8 +262,9 @@ approximations:
 - closed-over constant arrays must be passed as arguments instead
 - `scan` carries must be a single tensor
 
-`tests/` is currently empty — the regression suite, including an automated
-assertion that `broken.py` keeps failing, is the main outstanding work.
+`tests/` holds the first regression tests, for `pow`'s domain (`pytest tests`). The rest of
+the suite, including an automated assertion that `broken.py` keeps failing, is the main
+outstanding work.
 
 ---
 
