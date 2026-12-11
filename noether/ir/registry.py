@@ -361,11 +361,15 @@ def _roll_shape(tys, params) -> Type:
     return tys[0]
 
 
-def _roll_impl(x, *, shift, axis=0):
-    # `axis` is always 0 today -- Tensor.roll is rank-1 -- but the parameter is
-    # carried so that a lowering which recovers a roll on another axis fails
-    # loudly at the shape rule rather than being silently applied to axis 0.
+def _roll_impl(x, *, shift, axis=0, rank=1):
     return np.roll(x, shift, axis=axis)
+
+
+def _roll_lean(args, params) -> str:
+    """`Tensor.roll` on a vector, `Tensor.roll0`/`roll1` along an axis of a grid."""
+    if params.get("rank", 1) == 1:
+        return f"(Tensor.roll {args[0]} ({params['shift']} : ℤ))"
+    return f"(Tensor.roll{params['axis']} {args[0]} ({params['shift']} : ℤ))"
 
 
 register(
@@ -374,7 +378,7 @@ register(
         "structural",
         _roll_shape,
         _roll_impl,
-        lambda args, params: f"(Tensor.roll {args[0]} ({params['shift']} : ℤ))",
+        _roll_lean,
         note="cyclic shift; Tensor.sum_roll is what makes flux telescoping provable",
     )
 )

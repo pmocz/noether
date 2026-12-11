@@ -130,6 +130,21 @@ makes `sum_roll` a one-liner. -/
 @[implicit_reducible] def roll {n : ℕ} (t : Tensor [n]) (k : ℤ) : Tensor [n] :=
   fun i => t (rollPerm n k i.1, i.2)
 
+/-! ## Shifts along an axis of a grid
+
+`jnp.roll(t, k, axis=0)` and `jnp.roll(t, k, axis=1)` on a tensor of rank two or more. Rank 1
+keeps `roll`, so the theorems already proved about it stay as they are. -/
+
+/-- Cyclic shift along the leading axis: `(roll0 t k) (i, r) = t (i - k, r)`. -/
+@[implicit_reducible] def roll0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (k : ℤ) :
+    Tensor (n :: s) :=
+  fun i => t (rollPerm n k i.1, i.2)
+
+/-- Cyclic shift along the second axis: `(roll1 t k) (i, j, r) = t (i, j - k, r)`. -/
+@[implicit_reducible] def roll1 {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (k : ℤ) :
+    Tensor (n :: m :: s) :=
+  fun i => t (i.1, rollPerm m k i.2.1, i.2.2)
+
 /-- First difference, `(diff t) i = t (i+1) - t i`. -/
 def diff {n : ℕ} (t : Tensor [n + 1]) : Tensor [n] :=
   fun i => t (i.1.succ, i.2) - t (i.1.castSucc, i.2)

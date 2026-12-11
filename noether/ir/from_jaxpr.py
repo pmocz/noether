@@ -459,14 +459,24 @@ def _lower_broadcast(ctx, eqn, args):
     )
 
 
+def _roll_params(shift: int, axis: int, rank: int) -> dict | None:
+    """The `roll` op's parameters, or None for an axis Lean has no shift for."""
+    if rank == 1 and axis == 0:
+        return {"shift": shift, "axis": 0}
+    if rank >= 2 and axis in (0, 1):
+        return {"shift": shift, "axis": axis, "rank": rank}
+    return None
+
+
 @handler("noether_roll")
 def _lower_roll(ctx, eqn, args):
-    if int(eqn.params["axis"]) != 0 or args[0].ty.rank != 1:
+    params = _roll_params(int(eqn.params["shift"]), int(eqn.params["axis"]), args[0].ty.rank)
+    if params is None:
         raise UnsupportedPrimitive(
-            "noether_roll on a non-leading axis",
-            hint="Tensor.roll is currently defined for rank-1 tensors",
+            "noether_roll on a third or later axis",
+            hint="Tensor.roll0 and Tensor.roll1 shift along the first two axes only",
         )
-    return ctx.prim("roll", args, shift=int(eqn.params["shift"]))
+    return ctx.prim("roll", args, **params)
 
 
 @handler("noether_diff")
@@ -642,9 +652,10 @@ def _lower_call(ctx, eqn, args):
     # contain `mod(-k, n)`; lowering it literally yields a true but unprovable
     # theorem, so we rebuild the shift instead.  See noether/ir/idiom.py.
     rolled = match_roll(eqn, inner)
-    if rolled is not None and rolled.axis == 0 and args[0].ty.rank == 1:
+    params = rolled and _roll_params(rolled.shift, rolled.axis, args[0].ty.rank)
+    if params is not None:
         ctx.note_idiom(idiom.describe("jnp.roll", ctx.source))
-        return ctx.prim("roll", args, shift=rolled.shift, axis=rolled.axis)
+        return ctx.prim("roll", args, **params)
 
     # `pjit` carries the Python function's name; using it directly means every
     # property of `fv_step` refers to the *same* Lean `def fv_step`, which is

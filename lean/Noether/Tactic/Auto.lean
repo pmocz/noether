@@ -284,6 +284,47 @@ macro "noether_split" : tactic =>
                    try rw [Noether.div_mul_sub_swap (by assumption)] at *
                    linarith)))))
 
+open Lean Elab Tactic Meta in
+/-- Replace each `√x` whose argument is provably positive by a fresh real `c` with `c ≠ 0`.
+
+`field_simp` normalises inside a square root's argument, so `√(γ P / ρ)` in one place and
+`√(P γ / ρ)` in another stop being the same atom and nothing cancels. A variable has no inside. -/
+elab "noether_sqrt_atoms" : tactic => withMainContext do
+  let mut found : Array Expr := sqrtArgs (← instantiateMVars (← getMainTarget)) #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    found := sqrtArgs (← instantiateMVars d.type) found
+  for x in found do
+    let stx ← Term.exprToSyntax x
+    let c := mkIdent (← mkFreshUserName `c)
+    let h := mkIdent (← mkFreshUserName `hc)
+    evalTactic (← `(tactic|
+      try (have $h : Real.sqrt $stx ≠ 0 := (Real.sqrt_pos.mpr (show (0 : ℝ) < $stx by
+             first | positivity | assumption | linarith)).ne'
+           generalize Real.sqrt $stx = $c at *)))
+
+/-- A piecewise rational identity: every branch of a `jnp.where` chain equals the same value once
+its denominators are cleared. This is what an approximate Riemann solver's consistency and its
+exact contact look like. Constants fold first (`P - P`, `x * 0`, `min a a`); square roots become
+nonzero atoms; then `field_simp` runs on the side conditions and the goal together, so a
+denominator such as `s - (a - b) / (c - d)` is stated the same way in both. -/
+macro "noether_branch_field" : tactic =>
+  `(tactic|
+    (intros
+     simp only [noether_simp] at *
+     try simp only [sub_self, zero_add, add_zero, mul_zero, zero_mul, sub_zero, zero_sub,
+       zero_div, div_zero, neg_zero, min_self, max_self, add_sub_cancel_left,
+       sub_sub_cancel_left] at *
+     first
+       | (split_ifs <;> (repeat' apply And.intro) <;>
+            first | rfl | (field_simp; done) | (field_simp; ring1)
+          done)
+       | (noether_sqrt_atoms
+          try field_simp at *
+          split_ifs <;> (repeat' apply And.intro) <;>
+            first | rfl | (field_simp; done) | (field_simp; ring1)
+          done)))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -320,6 +361,8 @@ macro_rules
        | (noether_loop; done)
        -- piecewise pointwise goals: limiters, clamps, `jnp.where`
        | (noether_split; done)
+       -- piecewise rational identities: a Riemann solver's branches
+       | (noether_branch_field; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
        -- a conjunction, one part at a time

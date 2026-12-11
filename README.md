@@ -326,12 +326,12 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **42 properties**
-across 25 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **47 properties**
+across 29 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
-in `examples/accuracy/`, and a leapfrog that conserves the true energy in
-`examples/hamiltonian/`. A verifier that
+in `examples/accuracy/`, a leapfrog that conserves the true energy in
+`examples/hamiltonian/`, and a Lax-Friedrichs flux that holds a contact in `examples/riemann/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
@@ -343,8 +343,8 @@ Known limits — all of them hard errors with a hint, never silent
 approximations:
 
 - reductions must be to a scalar (partial-axis reductions are rejected)
-- `Tensor.roll` is rank-1; multi-dimensional stencils need the axis-0 form, or a fixed patch
-  under `noether.unrolled`
+- `jnp.roll` lowers on the first two axes only (`Tensor.roll0`, `Tensor.roll1`); a stencil along
+  a third axis needs a fixed patch under `noether.unrolled`
 - integer *arrays* have no Lean model (integer scalars are modelled as reals)
 - `while_loop` is unsupported (it needs a termination argument)
 - closed-over constant arrays must be passed as arguments instead
@@ -367,7 +367,9 @@ noether/            the Python library
 lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
-examples/           finite volume, time loop, heat smoother, negative controls,
+examples/           finite volume (1D and a periodic 2D grid with constrained transport),
+                    time loop, heat smoother, negative controls,
+                    riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
                     softmax, attention, LoRA, GroupNorm)

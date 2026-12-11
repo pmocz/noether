@@ -29,6 +29,10 @@ variable {s : Shape}
 @[noether_simp] theorem sum_neg (a : Tensor s) : (-a).sum = -a.sum := by
   simp [sum]
 
+/-- A unary minus lowers to `map (fun x => -x)`, not to `Neg`. -/
+@[noether_simp] theorem sum_map_neg (a : Tensor s) : (map (fun x => -x) a).sum = -a.sum := by
+  simp [sum, map]
+
 @[noether_simp] theorem sum_zero : (0 : Tensor s).sum = 0 := by
   simp [sum]
 
@@ -76,6 +80,26 @@ and `(u.roll (-1)).roll 1` on the other, which are equal but not syntactically s
   show t ((rollPerm n j) ((rollPerm n k) i.1), i.2) = t ((rollPerm n (k + j)) i.1, i.2)
   rw [← rollPerm_add n k j]
   rfl
+
+/-! ## Shifts along an axis of a grid
+
+The same telescoping, one axis at a time: a shift along either axis permutes the index set.
+The `apply` lemmas are `noether_equiv`, so a pointwise goal reads every shifted value as the
+tensor at a shifted index, and two shifts in either order meet at the same term. -/
+
+@[noether_simp] theorem sum_roll0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (k : ℤ) :
+    (t.roll0 k).sum = t.sum :=
+  Equiv.sum_comp ((rollPerm n k).prodCongr (Equiv.refl _)) t
+
+@[noether_simp] theorem sum_roll1 {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (k : ℤ) :
+    (t.roll1 k).sum = t.sum :=
+  Equiv.sum_comp ((Equiv.refl _).prodCongr ((rollPerm m k).prodCongr (Equiv.refl _))) t
+
+@[noether_equiv] theorem roll0_apply {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (k : ℤ)
+    (i : Fin n × Idx s) : t.roll0 k i = t (rollPerm n k i.1, i.2) := rfl
+
+@[noether_equiv] theorem roll1_apply {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (k : ℤ)
+    (i : Fin n × Fin m × Idx s) : t.roll1 k i = t (i.1, rollPerm m k i.2.1, i.2.2) := rfl
 
 /-! ## `roll` commutes with the pointwise algebra
 
