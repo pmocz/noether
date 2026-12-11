@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `entropy_is_minus_df_dt`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:35
+    Source: examples/thermo/ideal_gas.py
     Side condition: log: argument is positive
     Side condition: log: argument is positive
 -/
@@ -28,7 +28,7 @@ theorem ideal_gas_entropy_is_minus_df_dt (rho : ℝ) (t : ℝ) (cv : ℝ) (r : �
   noether_deriv
 
 /-- `pressure_is_rho2_df_drho`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:35
+    Source: examples/thermo/ideal_gas.py
     Side condition: log: argument is positive
     Side condition: log: argument is positive
     Side condition: div: denominator is nonzero
@@ -38,7 +38,7 @@ theorem ideal_gas_pressure_is_rho2_df_drho (rho : ℝ) (t : ℝ) (cv : ℝ) (r :
   noether_deriv
 
 /-- `cv_is_de_dt`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:35
+    Source: examples/thermo/ideal_gas.py
     Side condition: log: argument is positive
     Side condition: log: argument is positive
 -/
@@ -49,4 +49,4 @@ theorem ideal_gas_cv_is_de_dt (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (hyp0 :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py
+-- kernel source: examples/thermo/ideal_gas.py

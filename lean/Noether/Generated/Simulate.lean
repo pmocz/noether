@@ -32,7 +32,7 @@ set_option maxHeartbeats 1000000
   t0
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/timeloop.py:27
+    Source: examples/finite_volume/timeloop.py
 -/
 theorem simulate_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (Tensor.sum (simulate u lam)) = (Tensor.sum u) := by
@@ -41,4 +41,4 @@ theorem simulate_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/timeloop.py
+-- kernel source: examples/finite_volume/timeloop.py

@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `sums_to_zero`
-    Source: /Users/pmocz/lab/noether/examples/flax/layernorm.py:73
+    Source: examples/flax/layernorm.py
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
 -/
@@ -28,7 +28,7 @@ theorem layernorm_sums_to_zero {n : ℕ} (x : Tensor [n]) (eps : ℝ) (c : ℝ) 
   noether_auto
 
 /-- `shift_invariant`
-    Source: /Users/pmocz/lab/noether/examples/flax/layernorm.py:73
+    Source: examples/flax/layernorm.py
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
     Side condition: div: denominator is nonzero
@@ -39,7 +39,7 @@ theorem layernorm_shift_invariant {n : ℕ} (x : Tensor [n]) (eps : ℝ) (c : �
   noether_auto
 
 /-- `fast_variance_is_two_pass`
-    Source: /Users/pmocz/lab/noether/examples/flax/layernorm.py:73
+    Source: examples/flax/layernorm.py
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
     Side condition: div: denominator is nonzero
@@ -52,4 +52,4 @@ theorem layernorm_fast_variance_is_two_pass {n : ℕ} (x : Tensor [n]) (eps : �
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/layernorm.py
+-- kernel source: examples/flax/layernorm.py

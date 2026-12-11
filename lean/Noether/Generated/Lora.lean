@@ -21,4 +21,4 @@ set_option maxHeartbeats 1000000
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/lora.py
+-- kernel source: examples/flax/lora.py

@@ -24,7 +24,7 @@ set_option maxHeartbeats 1000000
   t1
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py:17
+    Source: examples/finite_volume/broken.py
 -/
 theorem one_sided_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (Tensor.sum (one_sided u c)) = (Tensor.sum u) := by
@@ -33,4 +33,4 @@ theorem one_sided_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py
+-- kernel source: examples/finite_volume/broken.py

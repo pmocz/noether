@@ -1,0 +1,67 @@
+name: noether
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, every obligation is re-proved with the cache ignored.
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install elan
+        run: |
+          curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # Mathlib and the toolchain change only with lean-toolchain and lake-manifest.json; the
+      # support library's build also changes with its sources. A miss on the full key still
+      # restores Mathlib from the shorter one.
+      - name: Cache the Lean toolchain, Mathlib and the support library
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/lakefile.toml', 'lean/Noether.lean', 'lean/Noether/**/*.lean', '!lean/Noether/Generated/**', '!lean/Noether/Proofs/**') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}-
+
+      - name: Build the Lean library
+        working-directory: lean
+        run: |
+          lake exe cache get
+          lake build Noether
+
+      - name: Install Python dependencies
+        run: uv sync --extra test
+
+      - name: Unit tests
+        run: uv run pytest tests
+
+      # A pull request that changes what a kernel proves must show the new statement in its
+      # diff: regenerate with `noether emit examples` and commit the result.
+      - name: Generated statements match the committed ones
+        run: uv run noether emit --check examples
+
+      # Each entry says whether a theorem proved under one statement, library and toolchain, so
+      # a restored cache only skips Lean for obligations nothing has touched. A pull request's
+      # entries are visible to that pull request alone.
+      - name: Restore proof results
+        uses: actions/cache@v4
+        with:
+          path: .noether
+          key: noether-proofs-${{ github.run_id }}
+          restore-keys: noether-proofs-
+
+      - name: Prove
+        run: uv run noether check --github --ledger ${{ github.event_name == 'schedule' && '--no-cache' || '' }} examples

@@ -8,6 +8,7 @@ someone spent an afternoon on.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -110,6 +111,25 @@ class LeanProject:
             fh.write(body)
             fh.write("\n")
         return path
+
+    def library_hash(self) -> str:
+        """A hash of the support library the theorems are checked against: every `.lean`
+        file under `Noether/` other than the generated statements and the hand proofs, and
+        the lakefile. A change to a definition, a lemma or `noether_auto` changes it."""
+        lib = self.root / "Noether"
+        skip = {self.generated_dir, self.proofs_dir}
+        files = [self.root / "lakefile.toml", self.root / "Noether.lean"]
+        files += sorted(
+            p for p in lib.rglob("*.lean") if not any(d in p.parents for d in skip)
+        )
+        h = hashlib.sha256()
+        for f in files:
+            if f.exists():
+                h.update(f.relative_to(self.root).as_posix().encode())
+                h.update(b"\0")
+                h.update(f.read_bytes())
+                h.update(b"\0")
+        return h.hexdigest()[:16]
 
     def toolchain(self) -> str:
         f = self.root / "lean-toolchain"

@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `entropy_is_minus_df_dt`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:47
+    Source: examples/thermo/ideal_gas.py
     Side condition: log: argument is positive
     Side condition: log: argument is positive
 -/
@@ -30,4 +30,4 @@ theorem ideal_gas_wrong_sign_entropy_is_minus_df_dt (rho : ℝ) (t : ℝ) (cv : 
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py
+-- kernel source: examples/thermo/ideal_gas.py

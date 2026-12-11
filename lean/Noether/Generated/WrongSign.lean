@@ -28,7 +28,7 @@ set_option maxHeartbeats 1000000
   t5
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py:27
+    Source: examples/finite_volume/broken.py
 -/
 theorem wrong_sign_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (Tensor.sum (wrong_sign u lam)) = (Tensor.sum u) := by
@@ -37,4 +37,4 @@ theorem wrong_sign_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py
+-- kernel source: examples/finite_volume/broken.py

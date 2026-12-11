@@ -35,6 +35,10 @@ def pytest_addoption(parser):
     )
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "noether: property proof obligations discharged by Lean")
+
+
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if isinstance(item, NoetherItem):
@@ -96,6 +100,8 @@ class NoetherItem(pytest.Item):
             raise NoetherProofError("Noether produced no result for this property")
         if result.status is Status.SKIPPED:
             pytest.skip(result.detail or "Lean unavailable")
+        if result.status is Status.XFAIL:
+            pytest.xfail(result.detail)
         if not result.status.ok:
             raise NoetherProofError(
                 f"{result.property_name}: {result.status.value}\n{result.detail}\n\n"

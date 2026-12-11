@@ -28,7 +28,7 @@ set_option maxHeartbeats 1000000
   t5
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:65
+    Source: examples/finite_volume/advection.py
 -/
 theorem diffuse_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) :
     (Tensor.sum (diffuse u k)) = (Tensor.sum u) := by
@@ -37,4 +37,4 @@ theorem diffuse_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py
+-- kernel source: examples/finite_volume/advection.py

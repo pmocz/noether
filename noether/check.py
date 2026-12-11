@@ -6,7 +6,7 @@ import re
 
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import NoetherError
@@ -22,10 +22,6 @@ from .lean.theorem import (
 from .report import Result, Status
 from .witness import search as search_witness
 
-#: Bump when `noether_auto` changes, so cached passes are re-verified.
-TACTIC_VERSION = "6"
-
-
 _SOURCE_LINE = re.compile(r"^\s*(?:Source:|-- kernel source:) (\S+)$", re.MULTILINE)
 
 
@@ -35,13 +31,34 @@ class Checker:
     driver: LeanDriver | None = None
     cache: ProofCache | None = None
     use_cache: bool = True
+    #: Compare each generated module with the one on disk instead of writing it; the modules
+    #: that differ are collected in `drifted`. Implies an emit-only run.
+    frozen: bool = False
+    drifted: list[Path] = field(default_factory=list)
+    _library: str | None = None
 
     @classmethod
-    def create(cls, root: Path | None = None, *, use_cache: bool = True) -> Checker:
+    def create(
+        cls, root: Path | None = None, *, use_cache: bool = True, frozen: bool = False
+    ) -> Checker:
         project = LeanProject(root or default_root())
         driver = LeanDriver(project) if LeanDriver.available() else None
         cache = ProofCache(project.root.parent / ".noether" / "cache.json")
-        return cls(project, driver, cache, use_cache)
+        return cls(project, driver, cache, use_cache, frozen)
+
+    @property
+    def source_root(self) -> Path:
+        """The directory holding the Lean project, usually the repository root. Generated
+        modules record kernel sources relative to it, so they read the same in every checkout."""
+        return self.project.root.parent
+
+    def _relative(self, source: str) -> str:
+        """`path:line` as the path alone, relative to `source_root` when it is inside it."""
+        path = Path(source.rsplit(":", 1)[0] if _has_line(source) else source)
+        try:
+            return path.resolve().relative_to(self.source_root.resolve()).as_posix()
+        except ValueError:
+            return str(path)
 
     # ------------------------------------------------------------------
 
@@ -68,9 +85,12 @@ class Checker:
         if kernel.source is None or not path.exists():
             return None
         mine = Path(kernel.source.rsplit(":", 1)[0]).resolve()
-        theirs = {Path(m.rsplit(":", 1)[0]) for m in _SOURCE_LINE.findall(path.read_text())}
-        # Recorded paths are absolute, so in another checkout they name files that are not
-        # there: only a recorded file that exists here, and is not this one, is a clash.
+        theirs = set()
+        for m in _SOURCE_LINE.findall(path.read_text()):
+            p = Path(m.rsplit(":", 1)[0] if _has_line(m) else m)
+            theirs.add(p if p.is_absolute() else self.source_root / p)
+        # An absolute recorded path from another checkout names a file that is not there:
+        # only a recorded file that exists here, and is not this one, is a clash.
         others = sorted(str(t) for t in theirs if t.exists() and t.resolve() != mine)
         if not others:
             return None
@@ -113,6 +133,14 @@ class Checker:
             ]
 
         theorems = [build_theorem(o) for o in obligations]
+        declared = kernel.expected_failures
+        expected = {
+            t.name
+            for t in theorems
+            if t.name in declared or t.obligation.property_name in declared
+        }
+        known = {t.name for t in theorems} | {t.obligation.property_name for t in theorems}
+        unknown = sorted(declared - known)
         manual = self.project.read_proofs(module)
         # A stub nobody has touched proves nothing, so the tactic gets another try: it may have
         # learned to since the stub was written.
@@ -121,7 +149,20 @@ class Checker:
 
         auto: list[LeanTheorem] = []
         hand: list[LeanTheorem] = []
-        results: list[Result] = []
+        results: list[Result] = [
+            Result(
+                kernel=kernel.name,
+                property_name=f"expect_fail {name!r}",
+                theorem="<none>",
+                status=Status.ERROR,
+                detail=(
+                    f"expect_fail names {name!r}, which is not a theorem or property of this "
+                    f"kernel; its theorems are {', '.join(sorted(t.name for t in theorems))}"
+                ),
+                source=kernel.source,
+            )
+            for name in unknown
+        ]
         for thm in theorems:
             if thm.name in untouched and manual.get(thm.name) == thm.statement_hash:
                 auto.append(thm)
@@ -148,13 +189,18 @@ class Checker:
             else:
                 auto.append(thm)
 
-        text, spans = emit_module(auto, proofs={})
+        text, spans = emit_module(auto, proofs={}, source=self._relative)
         if kernel.source is not None:
             # Recorded even when every theorem is hand-proved, so `_module_clash` can tell.
-            text = text.rstrip("\n") + f"\n\n-- kernel source: {kernel.source.rsplit(':', 1)[0]}\n"
-        path = self.project.write_generated(module, text)
+            text = text.rstrip("\n") + f"\n\n-- kernel source: {self._relative(kernel.source)}\n"
+        if self.frozen:
+            path = self.project.generated_file(module)
+            if not path.exists() or path.read_text() != text:
+                self.drifted.append(path)
+        else:
+            path = self.project.write_generated(module, text)
 
-        if emit_only or self.driver is None:
+        if emit_only or self.frozen or self.driver is None:
             for thm in [*auto, *hand]:
                 results.append(
                     self._result(
@@ -169,7 +215,7 @@ class Checker:
                 )
             return results
 
-        results.extend(self._run(kernel, auto, module, path, spans))
+        results.extend(self._run(kernel, auto, module, path, spans, expected))
         results.extend(self._run_manual(kernel, hand, module))
         return results
 
@@ -213,16 +259,29 @@ class Checker:
         module: str,
         path: Path,
         spans: Mapping[str, tuple[int, int]],
+        expected: frozenset[str] | set[str] = frozenset(),
     ) -> list[Result]:
         if not theorems:
             return []
 
         keys = {t.name: self._key(t) for t in theorems}
         if self.use_cache and self.cache is not None:
+            # Lean is skipped only when every theorem's cached outcome is the declared one: a
+            # pass, or a failure for a theorem `expect_fail` names.
             cached = {t.name: self.cache.get(keys[t.name]) for t in theorems}
-            if all(c is not None and c.get("ok") for c in cached.values()):
+            if all(
+                c is not None and bool(c.get("ok")) is (name not in expected)
+                for name, c in cached.items()
+            ):
                 return [
-                    self._result(kernel, t, Status.PROVED, "", module, cached=True)
+                    self._result(
+                        kernel,
+                        t,
+                        Status.XFAIL if t.name in expected else Status.PROVED,
+                        "failed, as expect_fail declares" if t.name in expected else "",
+                        module,
+                        cached=True,
+                    )
                     for t in theorems
                 ]
 
@@ -235,14 +294,21 @@ class Checker:
         results: list[Result] = []
         for thm in theorems:
             failures = _diagnostics_for(check, thm, spans.get(thm.name))
-            if not failures and not unattributed:
+            proved = not failures and not unattributed
+            if proved and thm.name in expected:
+                status = Status.XPASS
+                detail = "proved, but expect_fail declares it should fail; take it out of expect_fail"
+            elif proved:
                 status, detail = Status.PROVED, ""
+            elif thm.name in expected:
+                # No residual goal and no stub: nobody is meant to prove it.
+                status, detail = Status.XFAIL, "failed, as expect_fail declares"
             else:
                 status = Status.FAILED
                 detail = _explain(failures or unattributed, thm, self._residual(thm))
                 self._write_stub(module, thm)
             if self.cache is not None:
-                self.cache.put(keys[thm.name], {"ok": status is Status.PROVED})
+                self.cache.put(keys[thm.name], {"ok": proved})
             results.append(
                 self._result(kernel, thm, status, detail, module, duration=per)
             )
@@ -263,13 +329,15 @@ class Checker:
         self.project.append_stub(module, thm.name, thm.statement_hash, body)
 
     def _key(self, thm: LeanTheorem) -> CacheKey:
+        if self._library is None:
+            self._library = self.project.library_hash()
         return CacheKey(
             statement_hash=thm.statement_hash,
             defs_hash=hash_text(*thm.defs),
             proof_hash="auto",
             toolchain=self.project.toolchain(),
             mathlib_rev=self.project.mathlib_rev(),
-            tactic_version=TACTIC_VERSION,
+            library_hash=self._library,
         )
 
     def _result(
@@ -302,6 +370,12 @@ class Checker:
             witnessed=found.found,
             witness_detail=found.detail,
         )
+
+
+def _has_line(source: str) -> bool:
+    """Whether `source` ends in `:<line>`."""
+    head, _, tail = source.rpartition(":")
+    return bool(head) and tail.isdigit()
 
 
 def _bad(d) -> bool:

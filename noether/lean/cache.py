@@ -1,8 +1,9 @@
 """Content-addressed proof cache.
 
 Lean is slow; unchanged kernels should not pay for it twice.  The key includes
-the toolchain and Mathlib revision, so upgrading either invalidates every entry
-rather than letting a stale pass survive a change in the ambient theory.
+the toolchain, the Mathlib revision and a hash of Noether's own Lean library, so
+changing any of them invalidates every entry rather than letting a stale result
+survive a change in the ambient theory.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class CacheKey:
     proof_hash: str
     toolchain: str
     mathlib_rev: str
-    tactic_version: str
+    library_hash: str
 
     def digest(self) -> str:
         blob = json.dumps(asdict(self), sort_keys=True).encode()

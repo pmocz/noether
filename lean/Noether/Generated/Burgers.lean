@@ -28,14 +28,14 @@ set_option maxHeartbeats 1000000
   t5
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:50
+    Source: examples/finite_volume/advection.py
 -/
 theorem burgers_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (Tensor.sum (burgers u lam)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:50
+    Source: examples/finite_volume/advection.py
 -/
 theorem burgers_equivariant_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     (burgers (Tensor.roll u (1 : ℤ)) lam) = (Tensor.roll (burgers u lam) (1 : ℤ)) := by
@@ -44,4 +44,4 @@ theorem burgers_equivariant_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py
+-- kernel source: examples/finite_volume/advection.py

@@ -20,10 +20,18 @@ class Status(str, Enum):
     ADMITTED = "admitted"  # accepted as an axiom at the user's request
     SKIPPED = "skipped"  # Lean unavailable; statement emitted only
     ERROR = "error"  # Noether could not build the obligation
+    XFAIL = "expected failure"  # failed, as `expect_fail` declares it should
+    XPASS = "unexpected pass"  # proved, though `expect_fail` declares it should fail
 
     @property
     def ok(self) -> bool:
+        """Proved."""
         return self in (Status.PROVED, Status.PROVED_MANUAL)
+
+    @property
+    def passes(self) -> bool:
+        """What was declared: proved, or failed as `expect_fail` says it should."""
+        return self.ok or self is Status.XFAIL
 
 
 _SYMBOL = {
@@ -34,6 +42,8 @@ _SYMBOL = {
     Status.ADMITTED: "A",
     Status.SKIPPED: "-",
     Status.ERROR: "E",
+    Status.XFAIL: "x",
+    Status.XPASS: "X",
 }
 
 
@@ -78,6 +88,7 @@ class Ledger:
     admitted: list[str] = field(default_factory=list)
     side_conditions: list[str] = field(default_factory=list)
     unproved: list[str] = field(default_factory=list)
+    expected_failures: list[str] = field(default_factory=list)
     fixed_shape: list[str] = field(default_factory=list)
     untested_primitives: list[str] = field(default_factory=list)
     unwitnessed: list[str] = field(default_factory=list)
@@ -104,6 +115,9 @@ class Ledger:
         if self.unproved:
             lines.append("  UNPROVED    obligations Lean did not discharge:")
             lines += [f"                {s}" for s in self.unproved]
+        if self.expected_failures:
+            lines.append("  expected    fail, as expect_fail declares:")
+            lines += [f"                {s}" for s in self.expected_failures]
         if self.unwitnessed:
             lines.append(
                 "  VACUOUS?    proved, but no input satisfying the hypotheses was found:"
@@ -130,8 +144,12 @@ def ledger_from(results: Sequence[Result]) -> Ledger:
         label = f"{r.kernel}: {r.property_name}"
         if r.status is Status.ADMITTED:
             led.admitted.append(label)
-        if r.status in (Status.FAILED, Status.STALE, Status.SKIPPED, Status.ERROR):
+        if r.status in (
+            Status.FAILED, Status.STALE, Status.SKIPPED, Status.ERROR, Status.XPASS
+        ):
             led.unproved.append(f"{label} [{r.status.value}]")
+        if r.status is Status.XFAIL:
+            led.expected_failures.append(label)
         if r.status.ok and not r.symbolic:
             led.fixed_shape.append(label)
         if r.vacuous_risk:
@@ -159,7 +177,7 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
             lines.append(
                 f"  {mark} {r.property_name:<{width}}  ({r.scope}){'':<2}{timing}"
             )
-            if r.detail and (verbose or not r.status.ok):
+            if r.detail and (verbose or not r.status.passes):
                 for dl in r.detail.strip().splitlines():
                     lines.append(f"      {dl}")
             if r.witness_detail and (verbose or r.vacuous_risk):
@@ -183,4 +201,44 @@ def _dim(text: str) -> str:
 
 
 def exit_code(results: Sequence[Result]) -> int:
-    return 0 if all(r.status.ok and not r.vacuous_risk for r in results) else 1
+    return 0 if all(r.status.passes and not r.vacuous_risk for r in results) else 1
+
+
+def render_markdown(results: Sequence[Result], ledger: Ledger) -> str:
+    """The results and the ledger as Markdown, for a CI job summary."""
+    rows = ["| | Kernel | Property | Scope | Status |", "|---|---|---|---|---|"]
+    for r in results:
+        mark = "?" if r.vacuous_risk else _SYMBOL[r.status]
+        status = "cached" if r.cached and r.status.passes else r.status.value
+        prop = r.property_name.replace("|", "\\|")
+        rows.append(f"| {mark} | `{r.kernel}` | {prop} | {r.scope} | {status} |")
+    failing = [r for r in results if not r.status.passes or r.vacuous_risk]
+    head = (
+        f"{len(failing)} of {len(results)} obligations need attention"
+        if failing
+        else f"All {len(results)} obligations hold as declared"
+    )
+    return "\n".join(
+        ["## Noether", "", head, "", *rows, "", "```", ledger.render(), "```", ""]
+    )
+
+
+def github_annotations(results: Sequence[Result], base: str) -> list[str]:
+    """GitHub Actions `::error` lines for the obligations that do not hold, placed at each
+    kernel's definition, with paths relative to `base` (the repository root)."""
+    import os
+
+    out = []
+    for r in results:
+        if r.status.passes and not r.vacuous_risk:
+            continue
+        where = ""
+        if r.source and ":" in r.source:
+            path, line = r.source.rsplit(":", 1)
+            where = f"file={os.path.relpath(path, base)},line={line},"
+        what = "proved, possibly vacuously" if r.vacuous_risk else r.status.value
+        detail = (r.witness_detail if r.vacuous_risk else r.detail).strip()
+        message = f"{r.property_name}: {what}" + (f"\n{detail}" if detail else "")
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        out.append(f"::error {where}title=noether {r.kernel}::{message}")
+    return out

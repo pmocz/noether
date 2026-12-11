@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `is_layer_norm`
-    Source: /Users/pmocz/lab/noether/examples/flax/groupnorm.py:38
+    Source: examples/flax/groupnorm.py
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
     Side condition: div: denominator is nonzero
@@ -32,4 +32,4 @@ theorem group_norm_one_group_is_layer_norm {n : ℕ} (x : Tensor [n]) (eps : ℝ
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/groupnorm.py
+-- kernel source: examples/flax/groupnorm.py

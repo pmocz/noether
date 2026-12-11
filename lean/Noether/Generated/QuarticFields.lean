@@ -19,21 +19,21 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `c = ∂e/∂t`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:73
+    Source: examples/thermo/ideal_gas.py
 -/
 theorem quartic_fields_capacity (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (hyp0 : rho > (0 : ℝ)) (hyp1 : t > (0 : ℝ)) (hyp2 : cv > (0 : ℝ)) (hyp3 : r > (0 : ℝ)) :
     HasDerivAt (fun t : ℝ => ((cv * (t ^ (4 : ℕ))) * (1 : ℝ))) (((((4 : ℝ) * cv) * (t ^ (3 : ℕ))) * (1 : ℝ))) t := by
   noether_deriv
 
 /-- `∂p/∂t is jax.jvp's`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:73
+    Source: examples/thermo/ideal_gas.py
 -/
 theorem quartic_fields_dp_dt (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (hyp0 : rho > (0 : ℝ)) (hyp1 : t > (0 : ℝ)) (hyp2 : cv > (0 : ℝ)) (hyp3 : r > (0 : ℝ)) :
     HasDerivAt (fun t : ℝ => ((0.6666666865348816 : ℝ) * ((cv * (t ^ (4 : ℕ))) * (1 : ℝ)))) (((0.6666666865348816 : ℝ) * ((cv * ((1 : ℝ) * ((4 : ℝ) * (t ^ (3 : ℕ))))) * (1 : ℝ)))) t := by
   noether_deriv
 
 /-- `rho² ∂(e/rho)/∂rho = p - t ∂p/∂t`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:73
+    Source: examples/thermo/ideal_gas.py
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
 -/
@@ -42,14 +42,14 @@ theorem quartic_fields_energy_equation (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ
   noether_deriv
 
 /-- `∂p/∂rho is jax.jvp's`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:73
+    Source: examples/thermo/ideal_gas.py
 -/
 theorem quartic_fields_dp_drho (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (hyp0 : rho > (0 : ℝ)) (hyp1 : t > (0 : ℝ)) (hyp2 : cv > (0 : ℝ)) (hyp3 : r > (0 : ℝ)) :
     HasDerivAt (fun rho : ℝ => ((0.6666666865348816 : ℝ) * ((cv * (t ^ (4 : ℕ))) * (1 : ℝ)))) ((0 : ℝ)) rho := by
   noether_deriv
 
 /-- `c_s² = ∂p/∂rho + t (∂p/∂t)² / (rho c)`
-    Source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py:73
+    Source: examples/thermo/ideal_gas.py
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
 -/
@@ -60,4 +60,4 @@ theorem quartic_fields_sound_speed (rho : ℝ) (t : ℝ) (cv : ℝ) (r : ℝ) (h
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/thermo/ideal_gas.py
+-- kernel source: examples/thermo/ideal_gas.py

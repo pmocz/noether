@@ -31,28 +31,28 @@ set_option maxHeartbeats 1000000
   t8
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
+    Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (Tensor.sum (smooth u k)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `linear in u`
-    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
+    Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_linear_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (smooth (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) k) = (((Tensor.replicate _alpha) * (smooth u k)) + ((Tensor.replicate _beta) * (smooth u2 k))) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
+    Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_equivariant_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
     (smooth (Tensor.roll u (1 : ℤ)) k) = (Tensor.roll (smooth u k) (1 : ℤ)) := by
   noether_auto
 
 /-- `preserves nonneg(u)`
-    Source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py:20
+    Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_preserves_nonneg_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) (hyp2 : Tensor.Nonneg u) :
     Tensor.Nonneg (smooth u k) := by
@@ -61,4 +61,4 @@ theorem smooth_preserves_nonneg_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/heat_smoother/smoother.py
+-- kernel source: examples/heat_smoother/smoother.py

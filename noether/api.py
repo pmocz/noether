@@ -32,6 +32,8 @@ class KernelSpec:
     specs: Mapping[str, ArraySpec]
     source: str | None
     admitted: frozenset[str] = frozenset()
+    #: Theorem or property names that must fail; see `prove`'s `expect_fail`.
+    expected_failures: frozenset[str] = frozenset()
     #: Inputs the user says satisfy the hypotheses, tried before the sampled ones.
     witnesses: tuple[Mapping[str, Any], ...] = ()
     #: `jax_enable_x64` where the kernel was defined. It is global, so a file that turns it on
@@ -68,6 +70,7 @@ def prove(
     shapes: Mapping[str, Any] | None = None,
     assume: Sequence[Callable] = (),
     admit: Sequence[str] = (),
+    expect_fail: Sequence[str] = (),
     witness: Mapping[str, Any] | Sequence[Mapping[str, Any]] = (),
     **kwargs,
 ) -> Callable:
@@ -110,6 +113,12 @@ def prove(
 
     ``admit`` names theorems to accept without proof.  They are recorded in the
     trust ledger permanently; this is an escape hatch, not a shortcut.
+
+    ``expect_fail`` names obligations that must *not* prove, by theorem name
+    (``quartic_fields_energy_equation``) or property name as the report prints it
+    (``conserves sum(u)``). A deliberately broken kernel keeps the checker honest:
+    it passes the run by failing, and fails the run if it ever proves. The outcome
+    is cached like a pass, so a known failure costs Lean nothing on the next run.
     """
     subject: Callable | None = None
     if args and not isinstance(args[0], Property) and callable(args[0]):
@@ -147,6 +156,7 @@ def prove(
             specs=specs,
             source=source_of(fn),
             admitted=frozenset(admit),
+            expected_failures=frozenset(expect_fail),
             witnesses=(witness,) if isinstance(witness, Mapping) else tuple(witness),
             x64=bool(jax.config.jax_enable_x64),
         )

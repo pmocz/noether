@@ -113,15 +113,49 @@ instead of a traceback.
 noether check PATH      # prove the declared properties
 noether check --ledger  # ...and print the trust ledger
 noether emit --show     # write the Lean without building it
+noether emit --check    # exit 1 if a generated statement differs from the committed one
 noether status          # results plus the full ledger
 noether validate        # differentially test the IR lowering against JAX
 noether ops             # list translatable operations
 ```
 
 Proof obligations also run under pytest — `pytest -m noether` — so they live in
-CI beside the numerical tests. Results are cached against the statement, the
-tactic version, the toolchain and the Mathlib revision, so unchanged kernels
-are not re-proved.
+CI beside the numerical tests. A declared failure reports as `xfail`.
+
+### In CI
+
+Results are cached in `.noether/cache.json`, keyed on the generated statement, the
+definitions it uses, a hash of Noether's own Lean library, the toolchain and the Mathlib
+revision. The key is the Lean a kernel lowers to, not its Python source, so an edit that
+lowers to the same IR (a comment, a rename, a refactor) is not re-proved, and a change in a
+helper the kernel calls, or in how JAX lowers it, is. Tracing is cheap: a fully cached run of
+`examples/` takes about a second.
+
+`.github/workflows/noether.yml` is the setup to copy. It caches the Lean toolchain, Mathlib and
+`.noether/` between runs, and then:
+
+- `noether emit --check` fails when a generated statement differs from the committed one.
+  Commit `lean/Noether/Generated/`, so a change to what a kernel proves shows in the pull
+  request's diff. The modules record each kernel's source relative to the repository, so
+  they read the same in every checkout.
+- `noether check --github` annotates each kernel whose obligation does not hold and writes
+  the results and the trust ledger to the job summary. It exits 1 on anything failed, stale,
+  admitted, possibly vacuous or unexpectedly proved.
+
+`expect_fail` marks obligations that must not prove, by theorem or property name:
+
+```python
+@prove(Conserves(sum, of="u"), expect_fail=["conserves sum(u)"])
+def one_sided(u, c): ...
+```
+
+A declared failure passes the run and is cached like a pass, so it costs Lean nothing until
+something it depends on changes. If it ever proves, the run fails: a negative control that
+starts passing means `noether_auto` has become unsound.
+
+A cache entry says only whether a theorem proved, so whoever can write the cache decides what
+counts as proved. GitHub scopes a pull request's cache entries to that pull request, which
+keeps them off `main`, and the workflow re-proves everything with `--no-cache` once a week.
 
 ### Properties
 
@@ -262,9 +296,10 @@ approximations:
 - closed-over constant arrays must be passed as arguments instead
 - `scan` carries must be a single tensor
 
-`tests/` holds the first regression tests, for `pow`'s domain (`pytest tests`). The rest of
-the suite, including an automated assertion that `broken.py` keeps failing, is the main
-outstanding work.
+`tests/` holds the first regression tests (`pytest tests`): `pow`'s domain, and the cache,
+`expect_fail`, drift check and CI output. The negative controls in `broken.py` carry
+`expect_fail`, so `noether check examples` fails if one ever proves. The rest of the suite is
+the main outstanding work.
 
 ---
 

@@ -27,7 +27,7 @@ set_option maxHeartbeats 1000000
   t4
 
 /-- `sums_to_one`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:175
+    Source: examples/flax/broken.py
     Side condition: div: denominator is nonzero
 -/
 theorem broken_softmax_sums_to_one {n : ℕ} (x : Tensor [n]) (hdom0 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp (x - (Tensor.replicate (Tensor.maximum x)))))) : Tensor [n]) i ≠ 0) :
@@ -37,4 +37,4 @@ theorem broken_softmax_sums_to_one {n : ℕ} (x : Tensor [n]) (hdom0 : ∀ i, ((
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/broken.py
+-- kernel source: examples/flax/broken.py

@@ -1,4 +1,4 @@
-"""Plausible claims about Flax that are **false**. ``noether check`` must fail on every one.
+"""Plausible claims about Flax that are **false**. Every one carries ``expect_fail``: it must fail.
 
 A verifier that proves everything proves nothing. Each kernel below is the same real Flax code
 as its sibling example, paired with a property one might easily assume of it. None of them hold,
@@ -54,6 +54,7 @@ def scale_invariant_with_eps(f, x, eps, c):
     Custom(build=scale_invariant_with_eps, name="scale_invariant_with_eps",
            extra_args={"c": noether.Real[()]}),
     shapes={"x": "n", "eps": ()},
+    expect_fail=["scale_invariant_with_eps"],
 )
 def broken_layernorm(x, eps):
     return layer_norm(x, eps)
@@ -76,6 +77,7 @@ def lands_in_box_from_anywhere(f, h, x, wi, bi, wh):
 @noether.prove(
     Custom(build=lands_in_box_from_anywhere, name="lands_in_unit_box_from_anywhere"),
     shapes={"h": "n", "x": "m", **_GRU_SHAPES},
+    expect_fail=["lands_in_unit_box_from_anywhere"],
 )
 def broken_gru_step(h, x, wi, bi, wh):
     return gru_cell(wi, bi, wh)(h, x)[0]
@@ -105,6 +107,7 @@ def cell_state_bounded(f, c, h, x, **w):
 @noether.prove(
     Custom(build=cell_state_bounded, name="cell_state_stays_in_unit_box"),
     shapes={"c": "n", "h": "n", "x": "m", **_LSTM_SHAPES},
+    expect_fail=["cell_state_stays_in_unit_box"],
 )
 def broken_lstm_step(c, h, x, wii, wif, wig, wio, whi, whf, whg, who, bhi, bhf, bhg, bho):
     w = dict(wii=wii, wif=wif, wig=wig, wio=wio, whi=whi, whf=whf, whg=whg, who=who,
@@ -137,6 +140,7 @@ def running_mean_past_warmup(f, avg, param, decay, count):
 @noether.prove(
     Custom(build=running_mean_past_warmup, name="running_mean_past_warmup"),
     shapes={"avg": "n", "param": "n", "decay": (), "count": Int[()]},
+    expect_fail=["running_mean_past_warmup"],
 )
 def broken_ema_update(avg, param, decay, count):
     return _ema_update(avg, param, decay, count)
@@ -160,6 +164,7 @@ def value_bias_is_irrelevant(f, q, k, v, c):
     Custom(build=value_bias_is_irrelevant, name="value_bias_is_irrelevant",
            extra_args={"c": Real["e"]}),
     shapes={"q": "d", "k": ("L+1", "d"), "v": ("L+1", "e")},
+    expect_fail=["value_bias_is_irrelevant"],
 )
 def broken_attention(q, k, v):
     return attend(q, k, v)
@@ -172,7 +177,11 @@ def sums_to_one(f, x):
     return [], eq(noether.sum(f(x)), 1.0)
 
 
-@noether.prove(Custom(build=sums_to_one, name="sums_to_one"), shapes={"x": "n"})
+@noether.prove(
+    Custom(build=sums_to_one, name="sums_to_one"),
+    shapes={"x": "n"},
+    expect_fail=["sums_to_one"],
+)
 def broken_softmax(x):
     return nnx.softmax(x)
 

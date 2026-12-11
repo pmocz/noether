@@ -10,7 +10,7 @@ line to the trust ledger.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from ..errors import NoetherError
@@ -252,12 +252,17 @@ FOOTER = "\nend Noether.Generated\n"
 
 
 def emit_module(
-    theorems: Sequence[LeanTheorem], *, proofs: dict[str, str]
+    theorems: Sequence[LeanTheorem],
+    *,
+    proofs: dict[str, str],
+    source: Callable[[str], str] | None = None,
 ) -> tuple[str, dict[str, tuple[int, int]]]:
     """Assemble one Lean module from a group of theorems.
 
     ``proofs`` maps a theorem name to its tactic block; anything absent gets
-    ``noether_auto``.
+    ``noether_auto``. ``source`` rewrites each kernel's ``path:line`` for the docstring;
+    the checker passes one that gives a path relative to the repository, so a committed
+    module reads the same in every checkout.
 
     Returns the module text and each theorem's 1-based line span.  Lean reports
     diagnostics by position, not by declaration name, so without the span an
@@ -277,6 +282,8 @@ def emit_module(
         start = _line_count(chunks) + 1
         tactic = proofs.get(thm.name) or default_tactic(thm)
         src = thm.obligation.source
+        if src and source is not None:
+            src = source(src)
         doc = [f"/-- `{thm.obligation.property_name}`"]
         if src:
             doc.append(f"    Source: {src}")

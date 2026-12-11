@@ -26,7 +26,7 @@ set_option maxHeartbeats 1000000
   t3
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py:38
+    Source: examples/finite_volume/broken.py
 -/
 theorem wrong_shift_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (Tensor.sum (wrong_shift u c)) = (Tensor.sum u) := by
@@ -35,4 +35,4 @@ theorem wrong_shift_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/broken.py
+-- kernel source: examples/finite_volume/broken.py

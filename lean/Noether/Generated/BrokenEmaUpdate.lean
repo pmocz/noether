@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `running_mean_past_warmup`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:137
+    Source: examples/flax/broken.py
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
@@ -31,4 +31,4 @@ theorem broken_ema_update_running_mean_past_warmup {n : ℕ} (avg : Tensor [n]) 
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/broken.py
+-- kernel source: examples/flax/broken.py

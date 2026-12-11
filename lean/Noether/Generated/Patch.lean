@@ -19,21 +19,21 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `keeps_uniform`
-    Source: /Users/pmocz/lab/noether/examples/stencil/patch.py:41
+    Source: examples/stencil/patch.py
 -/
 theorem patch_keeps_uniform (t0 : ℝ) (t1 : ℝ) (t2 : ℝ) (lam : ℝ) (hyp0 : t0 = t1) (hyp1 : t2 = t1) :
     (t1 + (lam * ((t0 - ((2 : ℝ) * t1)) + t2))) = t1 := by
   noether_auto
 
 /-- `change_is_the_middle_cells`
-    Source: /Users/pmocz/lab/noether/examples/stencil/patch.py:41
+    Source: examples/stencil/patch.py
 -/
 theorem patch_change_is_the_middle_cells (t0 : ℝ) (t1 : ℝ) (t2 : ℝ) (lam : ℝ) :
     ((((t0 + (t1 + (lam * ((t0 - ((2 : ℝ) * t1)) + t2)))) + t2) - ((t0 + t1) + t2)) - (lam * ((t0 - ((2 : ℝ) * t1)) + t2))) = (0 : ℝ) := by
   noether_auto
 
 /-- `stays_above_the_lowest`
-    Source: /Users/pmocz/lab/noether/examples/stencil/patch.py:41
+    Source: examples/stencil/patch.py
 -/
 theorem patch_stays_above_the_lowest (t0 : ℝ) (t1 : ℝ) (t2 : ℝ) (lam : ℝ) (hyp0 : lam ≥ (0 : ℝ)) (hyp1 : lam ≤ (0.5 : ℝ)) (hyp2 : t0 ≤ t1) (hyp3 : t1 ≤ t2) :
     (t1 + (lam * ((t0 - ((2 : ℝ) * t1)) + t2))) ≥ t0 := by
@@ -42,4 +42,4 @@ theorem patch_stays_above_the_lowest (t0 : ℝ) (t1 : ℝ) (t2 : ℝ) (lam : ℝ
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/stencil/patch.py
+-- kernel source: examples/stencil/patch.py

@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import __version__
+from . import __version__, lean_eval
 from .api import KernelSpec, registry
 from .check import Checker
 from .errors import LeanNotFound, NoetherError
 from .lean.project import find_lake
-from .report import exit_code, ledger_from, render
+from .report import exit_code, github_annotations, ledger_from, render, render_markdown
 from .validate import ops_used, untested_primitives, validate
-from . import lean_eval
 
 
 def _load(paths: Sequence[str]) -> list[KernelSpec]:
@@ -73,16 +73,36 @@ def cmd_check(args) -> int:
     checker = Checker.create(use_cache=not args.no_cache)
     results = checker.check(kernels, emit_only=False, verbose=args.verbose)
     print(render(results, verbose=args.verbose))
+    ledger = ledger_from(results)
     if args.ledger:
         print()
-        print(ledger_from(results).render())
+        print(ledger.render())
+    if args.github:
+        for line in github_annotations(results, str(Path.cwd())):
+            print(line)
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a") as fh:
+                fh.write(render_markdown(results, ledger))
     return exit_code(results)
 
 
 def cmd_emit(args) -> int:
     kernels = _load(args.paths)
-    checker = Checker.create(use_cache=False)
+    checker = Checker.create(use_cache=False, frozen=args.check)
     results = checker.check(kernels, emit_only=True, verbose=args.verbose)
+    if args.check:
+        if not checker.drifted:
+            print(f"the generated statements of {len(kernels)} kernel(s) match the committed ones")
+            return 0
+        print("these generated modules differ from the committed ones:")
+        for path in checker.drifted:
+            print(f"  {os.path.relpath(path)}")
+        print(
+            "What the kernels prove has changed. Run `noether emit` on the same paths, "
+            "review the diff, and commit it."
+        )
+        return 1
     seen = {r.lean_file for r in results if r.lean_file}
     for f in sorted(x for x in seen if x):
         print(f)
@@ -241,10 +261,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     c = add_paths(sub.add_parser("check", help="prove the declared properties"))
     c.add_argument("--no-cache", action="store_true")
     c.add_argument("--ledger", action="store_true", help="print the trust ledger")
+    c.add_argument(
+        "--github",
+        action="store_true",
+        help="for GitHub Actions: annotate each failing kernel, and write the results and "
+        "the ledger to the job summary",
+    )
     c.set_defaults(func=cmd_check)
 
     e = add_paths(sub.add_parser("emit", help="write Lean without building it"))
     e.add_argument("--show", action="store_true", help="print the generated Lean")
+    e.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing; exit 1 if a generated module differs from the one on disk",
+    )
     e.set_defaults(func=cmd_emit)
 
     s = add_paths(sub.add_parser("status", help="results plus the full trust ledger"))

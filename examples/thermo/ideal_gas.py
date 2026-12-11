@@ -44,7 +44,11 @@ def ideal_gas(rho, t, cv, r):
     return free, s, rho * r * t, free + t * s
 
 
-@noether.prove(Custom(build=entropy, name="entropy_is_minus_df_dt"), shapes=SHAPES)
+@noether.prove(
+    Custom(build=entropy, name="entropy_is_minus_df_dt"),
+    shapes=SHAPES,
+    expect_fail=["entropy_is_minus_df_dt"],
+)
 def ideal_gas_wrong_sign(rho, t, cv, r):
     """The entropy's density term has the wrong sign: must fail."""
     free = cv * t * (1.0 - jnp.log(t)) + r * t * jnp.log(rho)
@@ -70,7 +74,12 @@ def ideal_gas_fields(rho, t, cv, r):
     return rho * cv * t, rho * r * t, rho * cv * jnp.ones_like(t), gamma * r * t
 
 
-@noether.prove(VOLUMETRIC, shapes=SHAPES, assume=STATE)
+@noether.prove(
+    VOLUMETRIC,
+    shapes=SHAPES,
+    assume=STATE,
+    expect_fail=["quartic_fields_energy_equation", "quartic_fields_sound_speed"],
+)
 def quartic_fields(rho, t, cv, r):
     """e = cv T^4 at any density with p = (gamma - 1) e at gamma = 5/3: the energy equation and
     c_s^2 need gamma = 4/3, so those two must fail."""

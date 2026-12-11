@@ -19,7 +19,7 @@ namespace Noether.Generated
 set_option maxHeartbeats 1000000
 
 /-- `scale_invariant_with_eps`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:53
+    Source: examples/flax/broken.py
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
     Side condition: div: denominator is nonzero
@@ -32,4 +32,4 @@ theorem broken_layernorm_scale_invariant_with_eps {n : ℕ} (x : Tensor [n]) (ep
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/broken.py
+-- kernel source: examples/flax/broken.py

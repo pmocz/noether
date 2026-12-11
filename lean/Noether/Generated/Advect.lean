@@ -26,21 +26,21 @@ set_option maxHeartbeats 1000000
   t3
 
 /-- `conserves sum(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
+    Source: examples/finite_volume/advection.py
 -/
 theorem advect_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (Tensor.sum (advect u c)) = (Tensor.sum u) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
+    Source: examples/finite_volume/advection.py
 -/
 theorem advect_equivariant_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     (advect (Tensor.roll u (1 : ℤ)) c) = (Tensor.roll (advect u c) (1 : ℤ)) := by
   noether_auto
 
 /-- `linear in u`
-    Source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py:33
+    Source: examples/finite_volume/advection.py
 -/
 theorem advect_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) :
     (advect (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) = (((Tensor.replicate _alpha) * (advect u c)) + ((Tensor.replicate _beta) * (advect u2 c))) := by
@@ -49,4 +49,4 @@ theorem advect_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/finite_volume/advection.py
+-- kernel source: examples/finite_volume/advection.py

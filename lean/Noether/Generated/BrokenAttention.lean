@@ -27,7 +27,7 @@ set_option maxHeartbeats 1000000
   t4
 
 /-- `value_bias_is_irrelevant`
-    Source: /Users/pmocz/lab/noether/examples/flax/broken.py:159
+    Source: examples/flax/broken.py
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
     Side condition: sqrt: argument is non-negative
@@ -39,4 +39,4 @@ theorem broken_attention_value_bias_is_irrelevant {L d e : ℕ} (q : Tensor [d])
 
 end Noether.Generated
 
--- kernel source: /Users/pmocz/lab/noether/examples/flax/broken.py
+-- kernel source: examples/flax/broken.py

@@ -4,9 +4,10 @@ A verifier that proves everything proves nothing.  These are the negative
 controls: plausible-looking updates that do not have the property claimed of
 them, so `noether check` on this file is expected to report failures.
 
-`tests/test_negative.py` asserts exactly that.  If any of these ever starts
-passing, `noether_auto` has become unsound and every green checkmark the
-library produces is worthless.
+Each one that must fail says so with ``expect_fail``, so `noether check` passes
+on this file only while they fail. If any of them ever proves, the run fails:
+`noether_auto` has become unsound, and every green checkmark the library
+produces is worthless.
 """
 
 import jax.numpy as jnp
@@ -14,7 +15,9 @@ import jax.numpy as jnp
 from noether import Conserves, prove, sum
 
 
-@prove(Conserves(sum, of="u"), shapes={"u": "n", "c": ()})
+@prove(
+    Conserves(sum, of="u"), shapes={"u": "n", "c": ()}, expect_fail=["conserves sum(u)"]
+)
 def one_sided(u, c):
     """Subtracts a flux without giving it to the neighbour.
 
@@ -24,7 +27,9 @@ def one_sided(u, c):
     return u - c * u
 
 
-@prove(Conserves(sum, of="u"), shapes={"u": "n", "lam": ()})
+@prove(
+    Conserves(sum, of="u"), shapes={"u": "n", "lam": ()}, expect_fail=["conserves sum(u)"]
+)
 def wrong_sign(u, lam):
     """A sign slip in the flux difference -- ``+`` where the scheme needs ``-``.
 
