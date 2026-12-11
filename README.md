@@ -103,6 +103,10 @@ noether init                                             # fetches Mathlib, buil
 `noether init` copies Noether's Lean project into `lean/` in your project, where the generated
 statements and your hand proofs will live. The wheel carries that project as `noether/_lean`.
 
+After upgrading noether, run `noether init` again. It updates the copy of Noether's library in
+`lean/` and rebuilds it, and leaves `Generated/`, `Proofs/` and any file of your own alone.
+Commit the result. Until then `noether check` warns that the library is out of date.
+
 `noether init` runs `lake exe cache get`, so Mathlib arrives as prebuilt
 binaries — minutes rather than the hour a source build takes. Without Lean,
 `noether emit` still works and `noether check` fails with install instructions

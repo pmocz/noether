@@ -15,7 +15,14 @@ from . import __version__, lean_eval
 from .api import KernelSpec, registry
 from .check import Checker
 from .errors import LeanNotFound, NoetherError
-from .lean.project import find_lake, packaged_lean
+from .lean.project import (
+    LibraryDiff,
+    default_root,
+    find_lake,
+    outdated_library,
+    packaged_lean,
+    sync_library,
+)
 from .report import exit_code, github_annotations, ledger_from, render, render_markdown
 from .validate import ops_used, untested_primitives, validate
 
@@ -65,7 +72,26 @@ def _load(paths: Sequence[str]) -> list[KernelSpec]:
 # --------------------------------------------------------------------------
 
 
+def _library_warning(github: bool) -> None:
+    """Warn when the project's copy of the Lean library is not the installed noether's."""
+    try:
+        diff: LibraryDiff | None = outdated_library(default_root())
+    except NoetherError:
+        return
+    if diff is None:
+        return
+    n = len(diff.changed) + len(diff.missing)
+    msg = (
+        f"lean/ holds a different version of Noether's library than noether {__version__} "
+        f"({n} file(s) differ). Run `noether init` to update it."
+    )
+    print(f"warning: {msg}", file=sys.stderr)
+    if github:
+        print(f"::warning title=noether library out of date::{msg}")
+
+
 def cmd_check(args) -> int:
+    _library_warning(args.github)
     kernels = _load(args.paths)
     if not kernels:
         print("no @prove-decorated kernels found", file=sys.stderr)
@@ -215,7 +241,19 @@ def cmd_init(args) -> int:
     root = Path(args.directory or ".").resolve() / "lean"
     packaged = packaged_lean()
     if root.exists():
-        print(f"{root} already exists")
+        diff = sync_library(packaged, root)
+        if diff.outdated:
+            print(f"updated Noether's library in {root} to noether {__version__}:")
+            for f in diff.changed:
+                print(f"  changed  {f}")
+            for f in diff.missing:
+                print(f"  added    {f}")
+        else:
+            print(f"Noether's library in {root} is up to date")
+        if diff.extra:
+            print("these files are not part of this noether's library and were left alone:")
+            for f in diff.extra:
+                print(f"  {f}")
     else:
         shutil.copytree(
             packaged,
@@ -296,7 +334,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     v.set_defaults(func=cmd_validate)
 
-    i = sub.add_parser("init", help="create and build the Lean project")
+    i = sub.add_parser(
+        "init",
+        help="create the Lean project, or update its copy of Noether's library, and build it",
+    )
     i.add_argument("directory", nargs="?")
     i.set_defaults(func=cmd_init)
 

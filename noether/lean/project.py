@@ -201,6 +201,73 @@ def packaged_lean() -> Path:
     )
 
 
+#: Files at the top of the Lean project that belong to Noether's library.
+LIBRARY_TOP = ("lakefile.toml", "lean-toolchain", "lake-manifest.json", "Noether.lean")
+#: Directories under `Noether/` that belong to the user's project, not the library.
+PROJECT_DIRS = ("Generated", "Proofs")
+
+
+def library_files(root: Path) -> list[Path]:
+    """Noether's Lean library inside the project at `root`, as paths relative to it: what
+    `noether init` copies in and refreshes."""
+    files = [Path(f) for f in LIBRARY_TOP if (root / f).exists()]
+    lib = root / "Noether"
+    if lib.is_dir():
+        files += sorted(
+            p.relative_to(root)
+            for p in lib.rglob("*.lean")
+            if p.relative_to(lib).parts[0] not in PROJECT_DIRS
+        )
+    return files
+
+
+@dataclass(frozen=True)
+class LibraryDiff:
+    """How a project's copy of the library differs from the installed noether's."""
+
+    changed: list[Path]
+    missing: list[Path]
+    extra: list[Path]
+
+    @property
+    def outdated(self) -> bool:
+        return bool(self.changed or self.missing)
+
+
+def diff_library(source: Path, target: Path) -> LibraryDiff:
+    """Compare the library in `target` with the one in `source`. `extra` lists files only the
+    target has, which may be the user's own."""
+    theirs = set(library_files(source))
+    ours = set(library_files(target))
+    changed = sorted(
+        f for f in theirs & ours if (source / f).read_bytes() != (target / f).read_bytes()
+    )
+    return LibraryDiff(changed, sorted(theirs - ours), sorted(ours - theirs))
+
+
+def sync_library(source: Path, target: Path) -> LibraryDiff:
+    """Copy every library file that differs or is missing from `source` into `target`. The
+    generated statements, the hand proofs and files only the target has are left alone."""
+    diff = diff_library(source, target)
+    for f in diff.changed + diff.missing:
+        (target / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / f, target / f)
+    return diff
+
+
+def outdated_library(project_root: Path) -> LibraryDiff | None:
+    """The difference between the project's library and the installed noether's, or None when
+    they match or the project is noether's own."""
+    try:
+        source = packaged_lean()
+    except NoetherError:
+        return None
+    if source.resolve() == project_root.resolve():
+        return None
+    diff = diff_library(source, project_root)
+    return diff if diff.outdated else None
+
+
 def find_lake() -> str:
     lake = shutil.which("lake")
     if lake:

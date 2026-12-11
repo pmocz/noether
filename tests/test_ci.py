@@ -201,3 +201,51 @@ def test_nothing_is_annotated_when_everything_holds_as_declared(tmp_path: Path):
     assert "All 1 obligations hold as declared" in render_markdown(
         passing, ledger_from(passing)
     )
+
+
+# --- keeping a project's copy of the Lean library current ---------------------------------
+
+
+def _library(root: Path, lemma: str = "theorem a : True := trivial") -> Path:
+    (root / "Noether" / "Lemmas").mkdir(parents=True)
+    (root / "lakefile.toml").write_text('name = "noether"\n')
+    (root / "Noether.lean").write_text("import Noether.Lemmas.A\n")
+    (root / "Noether" / "Lemmas" / "A.lean").write_text(lemma)
+    return root
+
+
+def test_sync_library_updates_the_library_and_leaves_the_project_alone(tmp_path):
+    from noether.lean.project import diff_library, sync_library
+
+    source = _library(tmp_path / "pkg", "theorem a : True := by trivial")
+    (source / "Noether" / "Lemmas" / "B.lean").write_text("theorem b : True := trivial")
+    target = _library(tmp_path / "proj")
+    for d, text in [("Generated", "-- statement"), ("Proofs", "-- my proof")]:
+        (target / "Noether" / d).mkdir()
+        (target / "Noether" / d / "K.lean").write_text(text)
+    (target / "Noether" / "Mine.lean").write_text("-- the user's own")
+
+    diff = sync_library(source, target)
+
+    assert diff.changed == [Path("Noether/Lemmas/A.lean")]
+    assert diff.missing == [Path("Noether/Lemmas/B.lean")]
+    assert diff.extra == [Path("Noether/Mine.lean")]
+    assert (target / "Noether/Lemmas/A.lean").read_text() == "theorem a : True := by trivial"
+    assert (target / "Noether/Lemmas/B.lean").exists()
+    assert (target / "Noether/Generated/K.lean").read_text() == "-- statement"
+    assert (target / "Noether/Proofs/K.lean").read_text() == "-- my proof"
+    assert (target / "Noether/Mine.lean").exists()
+    assert not diff_library(source, target).outdated
+
+
+def test_outdated_library_compares_with_the_installed_noether(tmp_path, monkeypatch):
+    from noether.lean import project
+
+    source = _library(tmp_path / "pkg")
+    target = _library(tmp_path / "proj")
+    monkeypatch.setattr(project, "packaged_lean", lambda: source)
+    assert project.outdated_library(target) is None
+    assert project.outdated_library(source) is None
+    (source / "Noether/Lemmas/A.lean").write_text("theorem a : True := by trivial")
+    diff = project.outdated_library(target)
+    assert diff is not None and diff.changed == [Path("Noether/Lemmas/A.lean")]
