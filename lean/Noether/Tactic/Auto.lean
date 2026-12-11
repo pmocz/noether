@@ -76,6 +76,9 @@ macro "noether_nonneg" : tactic =>
        | apply Noether.Tensor.Nonneg.mul
        | apply Noether.Tensor.Nonneg.roll
        | apply Noether.Tensor.Nonneg.rpow
+       | apply Noether.Tensor.Nonneg.map₂_min
+       | apply Noether.Tensor.Nonneg.map₂_max_left
+       | apply Noether.Tensor.Nonneg.map₂_max_right
        | linarith))
 
 /-- The strict counterpart of `noether_nonneg`. -/
@@ -88,6 +91,10 @@ macro "noether_positive" : tactic =>
        | apply Noether.Tensor.Pos.replicate_mul
        | apply Noether.Tensor.Pos.roll
        | apply Noether.Tensor.Pos.rpow
+       | apply Noether.Tensor.Pos.const
+       | apply Noether.Tensor.Pos.map₂_min
+       | apply Noether.Tensor.Pos.map₂_max_left
+       | apply Noether.Tensor.Pos.map₂_max_right
        | linarith))
 
 /-- Either pointwise sign property. -/

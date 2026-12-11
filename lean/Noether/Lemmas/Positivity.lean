@@ -74,6 +74,30 @@ theorem Pos.rpow {a b : Tensor s} (ha : Pos a) : Pos (map₂ (fun x y => x ^ y) 
 theorem Nonneg.rpow {a b : Tensor s} (ha : Nonneg a) : Nonneg (map₂ (fun x y => x ^ y) a b) :=
   fun i => Real.rpow_nonneg (ha i) _
 
+/-! `min` and `max`, as clamps and limiters use them: `jnp.clip(u, 0, 1)` lowers to
+`map₂ min (replicate 1) (map₂ max (replicate 0) u)`. -/
+
+theorem Nonneg.map₂_min {a b : Tensor s} (ha : Nonneg a) (hb : Nonneg b) :
+    Nonneg (map₂ min a b) := fun i => le_min (ha i) (hb i)
+
+theorem Nonneg.map₂_max_left {a b : Tensor s} (ha : Nonneg a) : Nonneg (map₂ max a b) :=
+  fun i => le_max_of_le_left (ha i)
+
+theorem Nonneg.map₂_max_right {a b : Tensor s} (hb : Nonneg b) : Nonneg (map₂ max a b) :=
+  fun i => le_max_of_le_right (hb i)
+
+theorem Pos.map₂_min {a b : Tensor s} (ha : Pos a) (hb : Pos b) : Pos (map₂ min a b) :=
+  fun i => lt_min (ha i) (hb i)
+
+theorem Pos.map₂_max_left {a b : Tensor s} (ha : Pos a) : Pos (map₂ max a b) :=
+  fun i => lt_max_of_lt_left (ha i)
+
+theorem Pos.map₂_max_right {a b : Tensor s} (hb : Pos b) : Pos (map₂ max a b) :=
+  fun i => lt_max_of_lt_right (hb i)
+
+theorem Pos.const {c : ℝ} (hc : 0 < c) : Pos (_root_.Noether.Tensor.replicate c : Tensor s) :=
+  fun _ => hc
+
 
 /-! ## Consequences -/
 
