@@ -262,6 +262,23 @@ principle lifts a one-step invariant to the whole loop. Proving a 1000-step
 simulation conserves costs the same as proving one step — the induction does not
 care how many there are.
 
+**A kernel that calls a proved kernel is proved from that kernel's theorems.** If
+`two_steps` calls `upwind`, and `upwind` has its own `@prove`, then `two_steps`'s
+proofs see `upwind` only through what `upwind` was proved to satisfy. Noether
+writes `upwind`'s proved theorems to `lean/Noether/Generated/Spec/Upwind.lean`
+(rebuilt as needed, ignored by git), makes `upwind` irreducible there, and
+imports that module into `two_steps`'s. The caller's proof stays as small as the
+caller's own code, and changing `upwind`'s body without changing what it proves
+leaves the callers' cached proofs valid. A property the helper never claims is
+not available to its callers: prove it on the helper first.
+`examples/finite_volume/compose.py` shows both cases, including a 1000-step loop
+over a proved step.
+
+This applies to calls through the name `@prove` (or `prove(fn, ...)`) returns,
+made at the shapes the helper declares. A helper with a partial operation
+(division, square root, `log`) is still unfolded into its callers, because its
+theorems carry domain hypotheses about its insides that a caller cannot state.
+
 **When automation fails**, Noether writes a stub into `lean/Noether/Proofs/`
 (never overwritten) and reports the residual goal, which usually shows the bug
 outright:

@@ -20,6 +20,7 @@ from . import idiom
 from .core import (
     BOOL,
     INT,
+    KERNEL_PREFIX,
     REAL,
     Binding,
     Call,
@@ -660,6 +661,9 @@ def _lower_call(ctx, eqn, args):
         return [read(o) for o in inner.jaxpr.outvars]
 
     name = eqn.params.get("name")
+    kernel = None
+    if name and name.startswith(KERNEL_PREFIX):
+        kernel = name = name[len(KERNEL_PREFIX) :]
     base = _lean_name(name) if name else _lean_name(f"{ctx.name}_{eqn.primitive.name}")
     sub = lower_closed_jaxpr(
         inner, base, param_names=_arg_names(inner), param_types=[a.ty for a in args]
@@ -667,6 +671,8 @@ def _lower_call(ctx, eqn, args):
     unique = _unique_def_name(base, sub)
     if unique != base:
         sub = dataclasses.replace(sub, name=unique)
+    if kernel is not None:
+        sub = dataclasses.replace(sub, kernel=kernel)
     ctx.subfuncs.append(sub)
     ctx.subfuncs.extend(sub.subfuncs)
     if len(eqn.outvars) == 1:

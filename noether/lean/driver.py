@@ -102,6 +102,12 @@ class LeanDriver:
         )
         return CheckResult(ok, tuple(diags), proc.stdout, proc.stderr)
 
+    def build_module(self, module: str) -> CheckResult:
+        """Build one module, and what it imports, so that other files can import it."""
+        self.build_support()
+        proc = self._run(["build", module])
+        return CheckResult(proc.returncode == 0, (), proc.stdout, proc.stderr)
+
     def residual_goal(self, text: str) -> str | None:
         """Typecheck a throwaway module and return its ``trace_state`` output.
 

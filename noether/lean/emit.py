@@ -30,6 +30,7 @@ from ..ir.core import (
     Tup,
     Type,
     Var,
+    free_vars,
 )
 from ..ir.inline import inline  # re-exported; the transform itself is IR-level
 from ..ir.registry import lookup
@@ -152,12 +153,15 @@ class ScanParts:
     length: str
     xs: str | None
     rows: tuple[str, ...]
+    #: The bound index in `state_before`, renamed if a program value already has its name.
+    index: str = "i"
 
     def state_before(self, k: str) -> str:
         """The carry before step ``k`` (a ``Fin L``), as a Lean term."""
         if self.xs is None:
             return f"(Noether.iterate {self.step} ({k} : ℕ) {self.init})"
-        prefix = f"(fun i => {self.xs} (Fin.castLE {k}.isLt.le i))"
+        i = self.index
+        prefix = f"(fun {i} => {self.xs} (Fin.castLE {k}.isLt.le {i}))"
         return f"(Noether.scan {self.step} {self.init} ({k} : ℕ) {prefix})"
 
     def inputs_at(self, k: str) -> tuple[str, ...]:
@@ -174,9 +178,13 @@ def scan_parts(e: Scan) -> ScanParts:
         )
     init = emit_expr(e.init[0])
     length = dim_to_lean(e.length)
+    # The binders below must not capture a program value of the same name (a parameter `c`
+    # passed to the body); a primed name cannot be a Python one.
+    taken = set().union(*(free_vars(a) for a in (*e.consts, *e.xs)))
+    c, x, k, i = (n + "'" if n in taken else n for n in ("c", "x", "k", "i"))
     if not e.xs:
-        step = f"(fun c => {e.body.name}{' ' + consts if consts else ''} c)"
-        return ScanParts(step, init, length, None, ())
+        step = f"(fun {c} => {e.body.name}{' ' + consts if consts else ''} {c})"
+        return ScanParts(step, init, length, None, (), i)
     # `Noether.scan` takes its inputs as `Fin L → X`: step k reads row k of each `xs`, a real
     # when the `xs` is a vector. Several `xs` travel together as a nested pair.
     rows = []
@@ -186,12 +194,16 @@ def scan_parts(e: Scan) -> ScanParts:
         getter = "Tensor.elem" if x.ty.rank == 1 else "Tensor.row"
         rows.append(f"{getter} {emit_expr(x)}")
     n = len(rows)
-    xs = f"(fun k => {rows[0]} k)" if n == 1 else f"(fun k => ({', '.join(r + ' k' for r in rows)}))"
-    args = tuple(
-        ["x"] if n == 1 else ["x" + ".2" * j + (".1" if j < n - 1 else "") for j in range(n)]
+    xs = (
+        f"(fun {k} => {rows[0]} {k})"
+        if n == 1
+        else f"(fun {k} => ({', '.join(f'{r} {k}' for r in rows)}))"
     )
-    step = f"(fun c x => {e.body.name}{' ' + consts if consts else ''} c {' '.join(args)})"
-    return ScanParts(step, init, length, xs, tuple(rows))
+    args = tuple(
+        [x] if n == 1 else [x + ".2" * j + (".1" if j < n - 1 else "") for j in range(n)]
+    )
+    step = f"(fun {c} {x} => {e.body.name}{' ' + consts if consts else ''} {c} {' '.join(args)})"
+    return ScanParts(step, init, length, xs, tuple(rows), i)
 
 
 # --------------------------------------------------------------------------

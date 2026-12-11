@@ -8,21 +8,80 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .errors import NoetherError
+from .ir.core import Func
+from .ir.from_jaxpr import _lean_name
+from .ir.guards import sites
+from .ir.inline import inline
 from .lean.cache import CacheKey, ProofCache, hash_text
 from .lean.driver import LeanDriver
+from .lean.emit import emit_def
 from .lean.project import LeanProject, default_root, module_name
 from .lean.theorem import (
     LeanTheorem,
     build_theorem,
+    default_tactic,
     emit_explain_module,
     emit_module,
+    emit_spec_module,
+    is_equation,
 )
 from .report import Result, Status
 from .witness import search as search_witness
 
+if TYPE_CHECKING:
+    from .api import KernelSpec
+
 _SOURCE_LINE = re.compile(r"^\s*(?:Source:|-- kernel source:) (\S+)$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class _Callee:
+    """What the kernels that call a kernel need from it."""
+
+    #: Its Lean module under `Generated/`, and the module holding its proved theorems.
+    module: str
+    spec: str
+    #: Its definition's name, and the definition with the dimensions renamed, which a call
+    #: must match to be proved through the theorems.
+    name: str
+    signature: str
+    head: str
+    #: A partial operation inside (a division, a square root). Its theorems then carry domain
+    #: hypotheses about its insides, which a caller cannot state, so callers unfold it.
+    guarded: bool
+    #: Each proved theorem, with the tactic block that proved it.
+    proved: tuple[tuple[LeanTheorem, str], ...] = ()
+
+    def fingerprint(self) -> str:
+        """What a caller's proof can depend on: the definition's type and what is proved."""
+        return hash_text(
+            self.head, *(t.statement + ("=" if is_equation(t) else "") for t, _ in self.proved)
+        )
+
+
+def _shape_free(func: Func) -> str:
+    """The definition with its dimensions renamed by position, so that a call at `m` matches
+    a kernel declared at `n`."""
+    text = emit_def(func)
+    for i, d in enumerate(func.dim_vars):
+        text = re.sub(rf"\b{re.escape(d)}\b", f"_d{i}", text)
+    return text
+
+
+def _called_kernels(kernel: KernelSpec, obligations) -> list[str]:
+    if isinstance(obligations, NoetherError):
+        return []
+    return sorted(
+        {
+            f.kernel
+            for o in obligations
+            for f in o.func.all_funcs()
+            if f.kernel and f.kernel != kernel.name
+        }
+    )
 
 
 @dataclass
@@ -36,6 +95,10 @@ class Checker:
     frozen: bool = False
     drifted: list[Path] = field(default_factory=list)
     _library: str | None = None
+    #: Each checked kernel's `_Callee`, by kernel name, for the kernels that call it.
+    _callees: dict[str, _Callee] = field(default_factory=dict)
+    _theorems: dict[str, list[LeanTheorem]] = field(default_factory=dict)
+    _built_specs: set[str] = field(default_factory=set)
 
     @classmethod
     def create(
@@ -70,11 +133,138 @@ class Checker:
         verbose: bool = False,
     ) -> list[Result]:
         results: list[Result] = []
-        for kernel in kernels:
-            results.extend(self._check_kernel(kernel, emit_only=emit_only))
+        traced = self._trace(kernels)
+        for i in self._order(traced):
+            kernel, obligations = traced[i]
+            out = self._check_kernel(kernel, emit_only=emit_only, built=obligations)
+            self._record(kernel, obligations, out)
+            results.extend(out)
         if self.cache is not None and self.use_cache:
             self.cache.save()
         return results
+
+    def _trace(self, kernels: Sequence[KernelSpec]) -> list[tuple[KernelSpec, object]]:
+        """Each kernel with its obligations, or the error that stopped them, traced in the
+        order given (the order decides which of two same-named helpers keeps the plain
+        name). A kernel that one of them calls follows, though not asked for: the caller's
+        proofs rest on its theorems."""
+        from .api import registry
+
+        known = {k.name: k for k in registry()}
+        traced: list[tuple[KernelSpec, object]] = []
+        queue = list(kernels)
+        while queue:
+            kernel = queue.pop(0)
+            try:
+                obligations: object = kernel.build_obligations()
+            except NoetherError as exc:
+                obligations = exc
+            traced.append((kernel, obligations))
+            names = {k.name for k, _ in traced} | {k.name for k in queue}
+            queue += [known[n] for n in _called_kernels(kernel, obligations) if n in known and n not in names]
+        return traced
+
+    @staticmethod
+    def _order(traced: Sequence[tuple[KernelSpec, object]]) -> list[int]:
+        """Indices into `traced`, each kernel after the kernels it calls."""
+        by_name: dict[str, list[int]] = {}
+        for i, (k, _) in enumerate(traced):
+            by_name.setdefault(k.name, []).append(i)
+        order: list[int] = []
+        done: set[int] = set()
+
+        def visit(i: int) -> None:
+            if i in done:
+                return
+            done.add(i)
+            for name in _called_kernels(*traced[i]):
+                for j in by_name.get(name, []):
+                    visit(j)
+            order.append(i)
+
+        for i in range(len(traced)):
+            visit(i)
+        return order
+
+    def _opaque(self, kernel: KernelSpec, obligations) -> dict[str, str]:
+        """The calls this kernel's theorems see only through the callee's proved theorems,
+        as definition name -> module. Decided from the code alone, not from which proofs
+        passed, so the generated module is the same with or without Lean."""
+        out: dict[str, str] = {}
+        for o in obligations:
+            for f in o.func.all_funcs():
+                if not f.kernel or f.kernel == kernel.name:
+                    continue
+                c = self._callees.get(f.kernel)
+                if c is None or c.guarded or f.name != c.name:
+                    continue
+                if _shape_free(f) == c.signature:
+                    out[f.name] = c.spec
+        return out
+
+    def _record(self, kernel: KernelSpec, obligations, results: Sequence[Result]) -> None:
+        """Keep what callers need from this kernel: its definition and its proved theorems."""
+        if isinstance(obligations, NoetherError) or not obligations:
+            return
+        own = _lean_name(kernel.name)
+        func = next(
+            (f for f in obligations[0].func.all_funcs() if f.name == own and f.kernel is None),
+            None,
+        )
+        if func is None:
+            return
+        module = module_name(kernel.name)
+        theorems = {t.name: t for t in self._theorems.get(kernel.name, [])}
+        bodies = self.project.read_proof_bodies(module)
+        proved: list[tuple[LeanTheorem, str]] = []
+        for r in results:
+            t = theorems.get(r.theorem)
+            if t is not None and r.status is Status.PROVED:
+                proved.append((t, default_tactic(t)))
+            elif t is not None and r.status is Status.PROVED_MANUAL and t.name in bodies:
+                proved.append((t, bodies[t.name]))
+        self._callees[kernel.name] = _Callee(
+            module=module,
+            spec=self.project.spec_module(module),
+            name=func.name,
+            signature=_shape_free(func),
+            head=emit_def(func).split("\n", 1)[0],
+            guarded=next(iter(sites(inline(func, expand_calls=True))), None) is not None,
+            proved=tuple(proved),
+        )
+
+    def _callee(self, spec: str) -> _Callee:
+        return next(c for c in self._callees.values() if c.spec == spec)
+
+    def _prepare(self, theorems: Sequence[LeanTheorem]) -> str | None:
+        """Write and build the module of every kernel these theorems see through its proved
+        theorems, and the modules those import. The reason, when one does not build."""
+        for _, spec in sorted({u for t in theorems for u in t.uses}):
+            if spec in self._built_specs:
+                continue
+            c = self._callee(spec)
+            failed = self._prepare([t for t, _ in c.proved])
+            if failed:
+                return failed
+            self.project.write_spec(c.module, emit_spec_module(spec, c.name, c.proved))
+            built = self.driver.build_module(spec)
+            if not built.ok:
+                log = (built.stdout + built.stderr).strip().splitlines()
+                return (
+                    f"the proved theorems of `{c.name}` did not build as {spec}, which "
+                    "this kernel's theorems import:\n" + "\n".join(log[-15:])
+                )
+            self._built_specs.add(spec)
+        return None
+
+    def _uses_note(self, kernel: KernelSpec, thm: LeanTheorem) -> str:
+        """Which called kernels the proof saw only through their theorems, and which."""
+        lines = []
+        for name, spec in thm.uses:
+            c = self._callee(spec)
+            props = ", ".join(t.obligation.property_name for t, _ in c.proved) or "none"
+            lines.append(f"`{name}` is used through its proved theorems ({props}).")
+        return " ".join(lines)
 
     def _module_clash(self, kernel: KernelSpec, module: str) -> str | None:
         """The Lean module is named after the function alone, so two kernels with one name in
@@ -101,10 +291,14 @@ class Checker:
             f"functions (or, if the kernel moved here, delete {path})."
         )
 
-    def _check_kernel(self, kernel: KernelSpec, *, emit_only: bool) -> list[Result]:
+    def _check_kernel(
+        self, kernel: KernelSpec, *, emit_only: bool, built: object = None
+    ) -> list[Result]:
         module = module_name(kernel.name)
         try:
-            obligations = kernel.build_obligations()
+            obligations = kernel.build_obligations() if built is None else built
+            if isinstance(obligations, NoetherError):
+                raise obligations
         except NoetherError as exc:
             return [
                 Result(
@@ -132,7 +326,9 @@ class Checker:
                 for p in kernel.properties
             ]
 
-        theorems = [build_theorem(o) for o in obligations]
+        opaque = self._opaque(kernel, obligations)
+        theorems = [build_theorem(o, opaque) for o in obligations]
+        self._theorems[kernel.name] = theorems
         declared = kernel.expected_failures
         expected = {
             t.name
@@ -228,6 +424,9 @@ class Checker:
         """
         if not theorems:
             return []
+        failed = self._prepare(theorems)
+        if failed:
+            return [self._result(kernel, t, Status.ERROR, failed, module) for t in theorems]
         bodies = self.project.read_proof_bodies(module)
         text, spans = emit_module(theorems, proofs={t.name: bodies.get(t.name, "sorry") for t in theorems})
         path = self.project.manual_check_file(module)
@@ -285,6 +484,9 @@ class Checker:
                     for t in theorems
                 ]
 
+        failed = self._prepare(theorems)
+        if failed:
+            return [self._result(kernel, t, Status.ERROR, failed, module) for t in theorems]
         start = time.perf_counter()
         check = self.driver.check_file(path)
         elapsed = time.perf_counter() - start
@@ -299,13 +501,18 @@ class Checker:
                 status = Status.XPASS
                 detail = "proved, but expect_fail declares it should fail; take it out of expect_fail"
             elif proved:
-                status, detail = Status.PROVED, ""
+                status, detail = Status.PROVED, self._uses_note(kernel, thm)
             elif thm.name in expected:
                 # No residual goal and no stub: nobody is meant to prove it.
                 status, detail = Status.XFAIL, "failed, as expect_fail declares"
             else:
                 status = Status.FAILED
                 detail = _explain(failures or unattributed, thm, self._residual(thm))
+                if thm.uses:
+                    detail += (
+                        "\n" + self._uses_note(kernel, thm) + " A proof that needs more of a "
+                        "called kernel needs that property proved on it first."
+                    )
                 self._write_stub(module, thm)
             if self.cache is not None:
                 self.cache.put(keys[thm.name], {"ok": proved})
@@ -331,9 +538,12 @@ class Checker:
     def _key(self, thm: LeanTheorem) -> CacheKey:
         if self._library is None:
             self._library = self.project.library_hash()
+        # A called kernel's body is not in the key, only its type and what is proved about
+        # it: it is irreducible where it is used, so the proof cannot depend on more.
+        specs = [self._callee(spec).fingerprint() for _, spec in thm.uses]
         return CacheKey(
             statement_hash=thm.statement_hash,
-            defs_hash=hash_text(*thm.defs),
+            defs_hash=hash_text(*thm.defs, *specs),
             proof_hash="auto",
             toolchain=self.project.toolchain(),
             mathlib_rev=self.project.mathlib_rev(),

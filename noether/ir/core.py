@@ -204,10 +204,25 @@ class Func:
     #: Reported to the user -- Noether reinterpreting your code is something you
     #: should be told about, not something that happens silently.
     idioms: tuple[str, ...] = field(default_factory=tuple)
+    #: The Python name of the ``@prove`` kernel this function is a call to, when it is one.
+    #: A caller's proofs may then use that kernel's proved theorems in place of its body.
+    kernel: str | None = None
 
     @property
     def ty(self) -> Type:
         return self.result.ty
+
+    def callees(self) -> list[Func]:
+        """The functions this one calls directly, as calls or as loop bodies, in order."""
+        out: list[Func] = []
+        exprs = [b.value for b in self.body] + [self.result]
+        for e in exprs:
+            for node in walk(e):
+                if isinstance(node, Call):
+                    out.append(node.func)
+                elif isinstance(node, Scan):
+                    out.append(node.body)
+        return out
 
     def all_funcs(self) -> list[Func]:
         """This function and every sub-function, callees first."""
@@ -235,6 +250,12 @@ class Func:
             lines.append(f"  let {b.var.name} : {b.var.ty} = {b.value}")
         lines.append(f"  {self.result}")
         return "\n".join(lines)
+
+
+#: The name a traced call to a ``@prove`` kernel carries, ahead of the kernel's own name, so the
+#: lowering can tell it from any other jitted helper (``jnp.clip`` lowers to a call named
+#: ``clip``).
+KERNEL_PREFIX = "noether_kernel__"
 
 
 def walk(e: Expr):

@@ -10,15 +10,18 @@ let-chain -- no re-tracing, no risk of the two drifting apart.
 
 from __future__ import annotations
 
+import functools
 import itertools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 import jax
 
 from ..errors import SpecError
-from ..ir.core import Expr, Func, Tup
+from ..ir.core import KERNEL_PREFIX, Expr, Func, Tup
 from ..ir.from_jaxpr import lower_closed_jaxpr
 from ..ir.inline import inline
 from ..typing import ArraySpec, to_jax_avals
@@ -67,6 +70,40 @@ class Obligation:
     @property
     def is_symbolic(self) -> bool:
         return bool(self.dim_vars)
+
+
+#: True while Noether traces a kernel's obligations; see `kernel_call`.
+_TRACING: ContextVar[bool] = ContextVar("noether_tracing", default=False)
+
+
+@contextmanager
+def tracing() -> Iterator[None]:
+    """Trace with calls to other ``@prove`` kernels kept as calls."""
+    token = _TRACING.set(True)
+    try:
+        yield
+    finally:
+        _TRACING.reset(token)
+
+
+def is_tracing() -> bool:
+    return _TRACING.get()
+
+
+def kernel_call(fn: Callable) -> Callable:
+    """``fn`` jitted under a name that marks it as a ``@prove`` kernel.
+
+    A kernel that calls this one while Noether traces it records a call to ``fn``, which the
+    lowering keeps as a call to ``fn``'s definition; the caller's proofs then see ``fn``
+    through ``fn``'s proved theorems rather than through its body.
+    """
+
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    call.__name__ = KERNEL_PREFIX + fn.__name__
+    return jax.jit(call)
 
 
 def opaque(fn: Callable) -> Callable:

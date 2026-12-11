@@ -9,6 +9,7 @@ because tracing and proving are far too slow to do on every import.
 from __future__ import annotations
 
 import copy
+import functools
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ import jax
 
 from .errors import SpecError
 from .spec.properties import Custom, Property
-from .spec.trace import Obligation
+from .spec.trace import Obligation, is_tracing, kernel_call, tracing
 from .tracing import signature_specs, source_of
 from .typing import ArraySpec, specs_from_shapes
 
@@ -47,7 +48,7 @@ class KernelSpec:
 
     def build_obligations(self) -> list[Obligation]:
         out: list[Obligation] = []
-        with jax.enable_x64(self.x64):
+        with jax.enable_x64(self.x64), tracing():
             for prop in self.properties:
                 out.extend(prop.obligations(self.fn, self.specs, self.source))
         return out
@@ -162,10 +163,20 @@ def prove(
         )
         _REGISTRY.append(spec)
         fn.__noether__ = spec  # type: ignore[attr-defined]
-        return fn
+        traced = kernel_call(fn)
 
-    # `prove(fn, ...)` registers immediately and hands the function straight
-    # back, so it can be used on an import from another module.
+        # Outside Noether this is `fn`. While Noether traces another kernel that calls it, the
+        # call stays a call, so that kernel's proofs can use this one's proved theorems.
+        @functools.wraps(fn)
+        def kernel(*a, **kw):
+            return traced(*a, **kw) if is_tracing() else fn(*a, **kw)
+
+        kernel.__noether__ = spec  # type: ignore[attr-defined]
+        return kernel
+
+    # `prove(fn, ...)` registers immediately and hands back the wrapped function; `fn` itself
+    # is left alone. Calls through the name it is bound to stay calls when another kernel is
+    # traced, as for the decorator form.
     return deco(subject) if subject is not None else deco
 
 

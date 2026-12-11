@@ -10,7 +10,7 @@ line to the trust ledger.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..errors import NoetherError
@@ -31,7 +31,7 @@ from ..spec.prop import (
 )
 from ..spec.trace import Obligation
 from ..ir.from_jaxpr import _lean_name as lean_param
-from .emit import INDENT, binders, emit_defs, emit_expr, inline, lean_type, scan_parts
+from .emit import INDENT, binders, emit_def, emit_defs, emit_expr, inline, lean_type, scan_parts
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,9 @@ class LeanTheorem:
     defs: tuple[str, ...]
     side_conditions: tuple[SideCondition, ...]
     obligation: Obligation
+    #: ``(definition, module)`` for each called kernel the statement sees only through the
+    #: proved theorems in that module.
+    uses: tuple[tuple[str, str], ...] = ()
 
     @property
     def statement_hash(self) -> str:
@@ -154,7 +157,12 @@ def _site_pred(site: Site) -> str:
 # --------------------------------------------------------------------------
 
 
-def build_theorem(obligation: Obligation) -> LeanTheorem:
+def build_theorem(
+    obligation: Obligation, opaque: Mapping[str, str] | None = None
+) -> LeanTheorem:
+    """``opaque`` maps the definition of a called kernel to the module holding its proved
+    theorems. Such a kernel is imported from there rather than defined here, and is
+    irreducible: the proof can use what its theorems say about it, and nothing else."""
     func = obligation.func
     _check_derivatives(obligation)
     side = collect_side_conditions(obligation)
@@ -168,12 +176,14 @@ def build_theorem(obligation: Obligation) -> LeanTheorem:
 
     concl = emit_prop(obligation.conclusion)
     statement = f"theorem {obligation.name} {binder_text} :\n{INDENT}{INDENT}{concl}"
+    defs, uses = _kernel_defs(obligation, opaque or {})
     return LeanTheorem(
         name=obligation.name,
         statement=statement,
-        defs=tuple(_kernel_defs(obligation)),
+        defs=tuple(defs),
         side_conditions=side,
         obligation=obligation,
+        uses=tuple(uses),
     )
 
 
@@ -209,13 +219,34 @@ def default_tactic(thm: LeanTheorem) -> str:
     return "noether_auto"
 
 
-def _kernel_defs(obligation: Obligation) -> list[str]:
-    """The kernel definitions the statement refers to.
+def _kernel_defs(
+    obligation: Obligation, opaque: Mapping[str, str]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """The kernel definitions the statement refers to, and the opaque kernels it uses.
 
     The obligation's own top-level function is a scaffold that only exists to
     carry the traced values, so it is not emitted -- its body is inlined into
     the statement.  Its sub-functions *are* the user's kernels.
+
+    An opaque kernel's definition comes from its module, so neither it nor anything only it
+    calls is emitted here.
     """
+    if opaque:
+        defs: list[str] = []
+        uses: set[tuple[str, str]] = set()
+        named: set[str] = set()
+
+        def visit(f):
+            for g in f.callees():
+                if g.name in opaque:
+                    uses.add((g.name, opaque[g.name]))
+                elif g.name not in named:
+                    named.add(g.name)
+                    visit(g)
+                    defs.append(emit_def(g))
+
+        visit(obligation.func)
+        return defs, sorted(uses)
     out, seen = [], set()
     for f in obligation.func.all_funcs():
         if f is obligation.func:
@@ -224,7 +255,7 @@ def _kernel_defs(obligation: Obligation) -> list[str]:
             continue
         seen.add(f.name)
         out.extend(emit_defs(f))
-    return out
+    return out, []
 
 
 HEADER = """import Noether
@@ -251,6 +282,77 @@ set_option maxHeartbeats 1000000
 FOOTER = "\nend Noether.Generated\n"
 
 
+def _header(uses: Sequence[tuple[str, str]]) -> str:
+    """`HEADER`, importing each opaque kernel's module and opening its definition alone, so
+    that same-named helpers on the two sides (two `jnp.clip`s) do not collide."""
+    if not uses:
+        return HEADER
+    imports = "".join(f"import {m}\n" for m in sorted({m for _, m in uses}))
+    opens = "".join(f"open {m} ({n})\n" for n, m in sorted(set(uses)))
+    return HEADER.replace("import Noether\n", "import Noether\n" + imports, 1).replace(
+        "namespace Noether.Generated\n", "namespace Noether.Generated\n" + opens, 1
+    )
+
+
+def _all_uses(theorems: Sequence[LeanTheorem]) -> list[tuple[str, str]]:
+    return sorted({u for t in theorems for u in t.uses})
+
+
+def is_equation(thm: LeanTheorem) -> bool:
+    c = thm.obligation.conclusion
+    return isinstance(c, Compare) and c.op == "="
+
+
+def emit_spec_module(
+    namespace: str,
+    kernel: str,
+    theorems: Sequence[tuple[LeanTheorem, str]],
+) -> str:
+    """The module a caller of ``kernel`` imports: its definition and its proved theorems.
+
+    ``theorems`` pairs each proved theorem with the tactic block that proved it. They are
+    proved here as they were in the kernel's own module, with the definition unfolding. After
+    them the definition is made irreducible, and the theorems are labelled ``noether_spec``
+    (the ones that state an equation go in ``noether_simp`` too), so in a caller they are all
+    a proof knows about ``kernel``.
+    """
+    uses = _all_uses([t for t, _ in theorems])
+    chunks = [
+        _header(uses)
+        .replace("namespace Noether.Generated\n", f"namespace {namespace}\n", 1)
+        .replace(
+            "Regenerate with `noether check`.",
+            f"The proved theorems of `{kernel}`, for the kernels that call it. Regenerated by\n"
+            "`noether check` when a caller needs it.",
+            1,
+        )
+    ]
+    emitted: set[str] = set()
+    for thm, _ in theorems:
+        for d in thm.defs:
+            key = d.split("\n", 1)[0]
+            if key in emitted:
+                continue
+            emitted.add(key)
+            if key.startswith(f"@[noether_simp] noncomputable def {kernel} "):
+                d = d.replace("@[noether_simp] ", "", 1)
+                d += f"\nattribute [local noether_simp] {kernel}"
+            chunks.append(d + "\n")
+    for thm, tactic in theorems:
+        chunks.append(f"{thm.statement} := by\n{INDENT}{tactic}\n")
+    chunks.append(f"end {namespace}\n")
+    full = lambda name: f"{namespace}.{name}"  # noqa: E731
+    chunks.append(f"attribute [irreducible] {full(kernel)}")
+    if theorems:
+        chunks.append(
+            "attribute [noether_spec] " + " ".join(full(t.name) for t, _ in theorems)
+        )
+    equations = [full(t.name) for t, _ in theorems if is_equation(t)]
+    if equations:
+        chunks.append("attribute [noether_simp] " + " ".join(equations))
+    return "\n".join(chunks) + "\n"
+
+
 def emit_module(
     theorems: Sequence[LeanTheorem],
     *,
@@ -268,7 +370,7 @@ def emit_module(
     diagnostics by position, not by declaration name, so without the span an
     error in one theorem would have to be blamed on every theorem in the file.
     """
-    chunks: list[str] = [HEADER]
+    chunks: list[str] = [_header(_all_uses(theorems))]
     emitted: set[str] = set()
     for thm in theorems:
         for d in thm.defs:
@@ -305,7 +407,7 @@ def emit_explain_module(thm: LeanTheorem) -> str:
     instead tells the user *what Noether could not prove*, which is usually
     enough to spot the missing minus sign.
     """
-    chunks = [HEADER]
+    chunks = [_header(thm.uses)]
     for d in thm.defs:
         chunks.append(d + "\n")
     stmt = thm.statement.split("\n", 1)

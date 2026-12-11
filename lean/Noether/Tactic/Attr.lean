@@ -21,3 +21,11 @@ is still on the outside of the sum.  Two normal forms in one simp set would make
 each property unprovable in the other's presence.
 -/
 register_simp_attr noether_equiv
+
+/-!
+`noether_spec` labels a kernel's proved theorems where another kernel that calls it can use
+them. Inside the caller the callee is opaque, so these lemmas are all a proof knows about it:
+`noether_apply_spec` tries each one, and the ones that state an equation are also in
+`noether_simp`.
+-/
+register_label_attr noether_spec

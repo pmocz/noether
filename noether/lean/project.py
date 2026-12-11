@@ -53,6 +53,26 @@ class LeanProject:
         self.generated_dir.mkdir(parents=True, exist_ok=True)
         self.proofs_dir.mkdir(parents=True, exist_ok=True)
 
+    def spec_module(self, module: str) -> str:
+        """The Lean module holding a kernel's proved theorems for its callers."""
+        return f"Noether.Generated.Spec.{module}"
+
+    def spec_file(self, module: str) -> Path:
+        return self.generated_dir / "Spec" / f"{module}.lean"
+
+    def write_spec(self, module: str, text: str) -> Path:
+        """Write a spec module, leaving the file alone when the text is unchanged so that
+        `lake` keeps its build. The directory ignores itself: each module is rebuilt from
+        `Generated/` and `Proofs/` whenever a caller needs it."""
+        path = self.spec_file(module)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ignore = path.parent / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("# Rebuilt by `noether check` when a caller needs it.\n*\n")
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+        return path
+
     def write_generated(self, module: str, text: str) -> Path:
         self.ensure_dirs()
         path = self.generated_file(module)

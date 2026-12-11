@@ -39,20 +39,32 @@ namespace Noether
 macro "noether_norm" : tactic =>
   `(tactic| simp only [noether_simp])
 
-/-- Lift a one-step property through a `Noether.iterate` / `Noether.scan` loop. -/
-macro "noether_loop" : tactic =>
+/-- Discharge a premise of a called kernel's theorem: usually one of the caller's assumptions,
+or a consequence of them (`c ≤ 1/2` from `c ≤ 1/4`). -/
+macro "noether_disch" : tactic =>
+  `(tactic| first | assumption | linarith | positivity)
+
+/-- Rewrite with the equations proved for the kernels this one calls (`noether_spec`, also in
+`noether_simp`), whose premises `simp`'s own discharger leaves open. -/
+macro "noether_spec_simp" : tactic =>
   `(tactic|
-    (simp only [noether_simp]
-     first
-       | (apply Noether.iterate_preserves
-          intro c
-          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done))
-       | (apply Noether.scan_preserves
-          intro c x
-          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done))
-       | (apply Noether.iterate_invariant
-          intro c
-          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done))))
+    first
+      | (simp (disch := noether_disch) [noether_simp]; done)
+      | (simp (disch := noether_disch) [noether_simp]; ring1; done)
+      | (simp (disch := noether_disch) [noether_simp, noether_equiv]; done)
+      | (simp (disch := noether_disch) [noether_simp, noether_equiv]; ring1; done))
+
+
+open Lean Elab Tactic in
+/-- Apply the first `noether_spec` lemma that fits the goal: a property proved for a kernel that
+this one calls. Its premises are left as goals. Reducible transparency only: the call must be in
+the goal as written, not inside a definition such as `Noether.iterate` that unfolding would expose
+one step at a time. -/
+elab "noether_apply_spec" : tactic => do
+  let names ← labelled `noether_spec
+  if names.isEmpty then throwError "no noether_spec lemmas are in scope"
+  let alts ← names.mapM fun n => `(tacticSeq| with_reducible apply $(mkIdent n))
+  evalTactic (← `(tactic| first $[| $alts]*))
 
 /-- Decompose a non-negativity goal structurally.
 
@@ -67,9 +79,10 @@ the defeq blowup `attribute [irreducible]` in `Lemmas/Positivity.lean` guards
 against. -/
 macro "noether_nonneg" : tactic =>
   `(tactic|
-    (simp only [noether_simp]
+    (try simp only [noether_simp]
      repeat' first
        | assumption
+       | noether_apply_spec
        | apply Noether.Tensor.Nonneg.add
        | apply Noether.Tensor.Nonneg.replicate_mul
        | apply Noether.Tensor.Nonneg.const
@@ -84,9 +97,10 @@ macro "noether_nonneg" : tactic =>
 /-- The strict counterpart of `noether_nonneg`. -/
 macro "noether_positive" : tactic =>
   `(tactic|
-    (simp only [noether_simp]
+    (try simp only [noether_simp]
      repeat' first
        | assumption
+       | noether_apply_spec
        | apply Noether.Tensor.Pos.add
        | apply Noether.Tensor.Pos.replicate_mul
        | apply Noether.Tensor.Pos.roll
@@ -100,6 +114,26 @@ macro "noether_positive" : tactic =>
 /-- Either pointwise sign property. -/
 macro "noether_pos" : tactic =>
   `(tactic| first | (noether_nonneg; done) | (noether_positive; done))
+
+/-- Lift a one-step property through a `Noether.iterate` / `Noether.scan` loop. -/
+macro "noether_loop" : tactic =>
+  `(tactic|
+    (simp only [noether_simp]
+     first
+       | (apply Noether.iterate_preserves
+          intro c
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done))
+       | (apply Noether.scan_preserves
+          intro c x
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done))
+       | (apply Noether.iterate_invariant
+          intro c
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done)
+                -- a sign kept by every step, the step one a called kernel proved
+                | (intro h; noether_pos; done))))
 
 /-- A clamped ratio's step times the jump it scales, when the jump is the denominator negated. -/
 theorem div_mul_sub_swap {a x y : ℝ} (h : x - y ≠ 0) : a / (x - y) * (y - x) = -a := by
@@ -283,6 +317,8 @@ macro "noether_auto" : tactic =>
        -- time loops
        | (noether_loop; done)
        -- piecewise pointwise goals: limiters, clamps, `jnp.where`
-       | (noether_split; done))))
+       | (noether_split; done)
+       -- through the proved theorems of a called kernel
+       | (noether_spec_simp; done))))
 
 end Noether
