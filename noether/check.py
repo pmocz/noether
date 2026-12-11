@@ -21,6 +21,7 @@ from .lean.emit import emit_def
 from .lean.project import LeanProject, default_root, module_name
 from .lean.theorem import (
     LeanTheorem,
+    accuracy_gap,
     build_theorem,
     default_tactic,
     emit_explain_module,
@@ -29,6 +30,7 @@ from .lean.theorem import (
     is_equation,
 )
 from .report import Result, Status
+from .spec.prop import Accuracy
 from .witness import search as search_witness
 
 if TYPE_CHECKING:
@@ -505,6 +507,15 @@ class Checker:
             elif thm.name in expected:
                 # No residual goal and no stub: nobody is meant to prove it.
                 status, detail = Status.XFAIL, "failed, as expect_fail declares"
+                if isinstance(thm.obligation.conclusion, Accuracy):
+                    detail += ". " + accuracy_gap(thm.obligation.conclusion)
+            elif isinstance(thm.obligation.conclusion, Accuracy):
+                status = Status.FAILED
+                detail = accuracy_gap(thm.obligation.conclusion) + (
+                    "\nA stub was written to Noether/Proofs/ -- prove it there and re-run, or "
+                    "check whether the property actually holds."
+                )
+                self._write_stub(module, thm)
             else:
                 status = Status.FAILED
                 detail = _explain(failures or unattributed, thm, self._residual(thm))

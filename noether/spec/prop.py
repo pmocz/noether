@@ -148,6 +148,33 @@ class HasDeriv(Prop):
         return HasDeriv(fn(self.value), self.wrt, fn(self.deriv))
 
 
+@dataclass(frozen=True)
+class Accuracy(Prop):
+    """``value``, with each sample parameter set to ``f (x + offset * step)``, approximates the
+    ``derivative``-th derivative of ``f`` at ``x`` with error at most
+    ``constant * M * step ^ order``, for every ``f`` whose ``(degree + 1)``-th derivative is
+    bounded by ``M``. ``weights`` are the stencil's, the proof's hint and not part of the claim.
+    """
+
+    value: Any
+    samples: tuple[tuple[str, Exact], ...]
+    step: str
+    derivative: int
+    order: int
+    degree: int
+    constant: Exact
+    weights: tuple[Exact, ...]
+
+    def leaves(self):
+        yield self.value
+
+    def map_leaves(self, fn):
+        return Accuracy(
+            fn(self.value), self.samples, self.step, self.derivative, self.order, self.degree,
+            self.constant, self.weights,
+        )
+
+
 # --------------------------------------------------------------------------
 # The user-facing constructors
 # --------------------------------------------------------------------------

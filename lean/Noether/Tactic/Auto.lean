@@ -285,8 +285,10 @@ macro "noether_split" : tactic =>
                    linarith)))))
 
 /-- Tier-1 proof automation for generated obligations. -/
-macro "noether_auto" : tactic =>
-  `(tactic|
+syntax "noether_auto" : tactic
+
+macro_rules
+  | `(tactic| noether_auto) => `(tactic|
     (first
        -- Tried BEFORE `intros`: `Nonneg t` unfolds to `∀ i, 0 ≤ t i`, so a
        -- greedy `intros` would introduce the index and destroy the structure
@@ -319,6 +321,8 @@ macro "noether_auto" : tactic =>
        -- piecewise pointwise goals: limiters, clamps, `jnp.where`
        | (noether_split; done)
        -- through the proved theorems of a called kernel
-       | (noether_spec_simp; done))))
+       | (noether_spec_simp; done)
+       -- a conjunction, one part at a time
+       | (refine ⟨?_, ?_⟩ <;> noether_auto))))
 
 end Noether

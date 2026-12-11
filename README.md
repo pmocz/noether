@@ -175,6 +175,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `MaximumPrinciple(of=x)` | `min x ≤ f(x)ᵢ ≤ max x` |
 | `Idempotent(of=x)` | `f(f(x)) = f(x)` — limiters, clamps |
 | `ThermoConsistent(energy=, pressure=, capacity=, sound_speed_sq=)` | an EoS's `c = ∂e/∂T`, `ρ² ∂(e/ρ)/∂ρ = p - T ∂p/∂T` and `c_s² = ∂p/∂ρ + T (∂p/∂T)² / (ρ c)` |
+| `Accurate(derivative=, order=, at=, step=)` | a finite-difference stencil is within `C·M·hᵖ` of the derivative, for every smooth function |
 | `Custom(build=...)` | anything the above cannot say |
 
 `shapes={"u": "n"}` makes the theorem quantify over every size. `shapes={"u": 128}`
@@ -188,6 +189,33 @@ time, taking each division's, logarithm's and power's side condition and each `m
 `where` switch's strict side from the hypotheses. `d` may itself come from `jax.jvp`, which
 makes a Maxwell relation statable: see `examples/thermo/ideal_gas.py`. `noether.exact(5, 3)` is
 the exact rational 5/3 in a proposition, which no float literal is.
+
+`Accurate` states a stencil's order of accuracy. The kernel takes rank-0 samples and the step,
+and `at` gives each sample's offset in steps:
+
+```python
+@noether.prove(
+    Accurate(derivative=2, order=2, at={"um": -1, "u": 0, "up": 1}),
+    shapes={"um": (), "u": (), "up": (), "h": ()},
+)
+def second_difference(um, u, up, h):
+    return (um - 2 * u + up) / h**2
+```
+
+The theorem is about every function, not a grid. Simplified, it reads
+
+```lean
+theorem second_difference_order2 (h : ℝ) (f : ℝ → ℝ) (x M : ℝ) (hf : ContDiff ℝ 4 f)
+    (hM : ∀ y, |iteratedDeriv 4 f y| ≤ M) (hh : 0 < h) :
+    |second_difference (f (x - h)) (f x) (f (x + h)) h - iteratedDeriv 2 f x| ≤ 1/12 * M * h ^ 2
+```
+
+with the constant written out. `Noether.Library.Accuracy` proves the bound from Taylor's
+theorem once, for every stencil. A kernel's proof then only checks two things by arithmetic:
+that the kernel is the weighted sum its weights say, and that the weights cancel each Taylor
+term below the claimed order. When a claim fails, the report names the first term left over:
+claimed at fourth order, the stencil above leaves `(1/12) h^2 f^(4)(x)`. See
+`examples/accuracy/stencils.py`.
 
 `@noether.unrolled` under `@noether.prove` makes fixed-shape array code provable: a patch of
 cells built with `stack`, 2-D slices, reshapes, static indexing (`x[1]`, `.at[1].add`) and
@@ -298,15 +326,17 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **26 properties**
-across 9 kernels, and the deliberately broken kernels **fail**, as they must: two in
-`examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, and `quartic_fields`'s energy
-equation and sound speed, which hold only at gamma = 4/3. A verifier that
+Working and verified end to end: the example suite proves **42 properties**
+across 25 kernels, and the deliberately broken claims **fail**, as they must: two in
+`examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
+equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
+in `examples/accuracy/`, and a leapfrog that conserves the true energy in
+`examples/hamiltonian/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
 Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
-`Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. Implemented but not yet covered
+`Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. `Accurate` is exercised by `examples/accuracy/`. Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
 
 Known limits — all of them hard errors with a hint, never silent
@@ -338,7 +368,8 @@ lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
 examples/           finite volume, time loop, heat smoother, negative controls,
-                    flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
+                    accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
+                    shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
                     softmax, attention, LoRA, GroupNorm)
 ```
 

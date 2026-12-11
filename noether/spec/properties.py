@@ -455,6 +455,84 @@ def _require_unary(g: Callable) -> None:
         )
 
 
+_ORDINAL = {1: "1st", 2: "2nd", 3: "3rd"}
+
+
+@dataclass
+class Accurate(Property):
+    """A finite-difference stencil approximates a derivative to a given order in its step.
+
+    The kernel's parameters are rank-0 samples of a function and the step. ``at`` gives each
+    sample's offset in steps, so ``at={"um": -1, "u": 0, "up": 1}`` reads ``um`` as
+    ``f(x - h)``. The theorem holds for every ``f`` whose derivative of degree
+    ``derivative + order`` is bounded by some ``M``, every ``x`` and every ``h > 0``::
+
+        |kernel(f(x + s_j h), h) - f^(derivative)(x)| <= C * M * h^order
+
+    with the constant ``C`` written out. ``Noether.Library.Accuracy`` proves the bound from
+    Taylor's theorem once for every stencil, so each kernel's proof is arithmetic on its
+    weights.
+    """
+
+    derivative: int = 1
+    order: int = 1
+    at: Mapping[str, Any] | None = None
+    step: str = "h"
+    key: str = "accurate"
+
+    def describe(self):
+        d = _ORDINAL.get(self.derivative, f"{self.derivative}th")
+        return f"{d} derivative to O({self.step}^{self.order})"
+
+    def obligations(self, fn, specs, source):
+        from fractions import Fraction
+        from math import factorial
+
+        if not self.at:
+            raise SpecError(
+                "Accurate needs at=, each sample's offset in steps, e.g. "
+                "at={'um': -1, 'u': 0, 'up': 1}"
+            )
+        if self.derivative < 1 or self.order < 1:
+            raise SpecError("Accurate: derivative and order must be at least 1")
+        if self.step in self.at:
+            raise SpecError(f"Accurate: the step {self.step!r} cannot also be a sample")
+        for name in (*self.at, self.step):
+            self._check_arg(name, specs)
+            if specs[name].shape:
+                raise SpecError(
+                    f"Accurate: {name!r} must be rank 0, got shape {specs[name].shape}"
+                )
+        others = [k for k in specs if k not in self.at and k != self.step]
+        if others:
+            raise SpecError(
+                f"Accurate: the kernel's parameters must be its samples and the step; "
+                f"{others} are neither"
+            )
+        offsets = {k: Fraction(v).limit_denominator(10_000) for k, v in self.at.items()}
+        # The kernel at step 1 with one sample set to 1 gives that sample's weight. A kernel
+        # that is not a stencil gets weights its proof then rejects: they are a hint, and the
+        # claim only depends on them through the constant, which the proof checks.
+        weights = []
+        for name in offsets:
+            args = [1.0 if k in (name, self.step) else 0.0 for k in specs]
+            weights.append(Fraction(float(fn(*args))).limit_denominator(10_000))
+        degree = self.order + self.derivative - 1
+        constant = sum(
+            abs(w) * abs(s) ** (degree + 1) for w, s in zip(weights, offsets.values())
+        ) / factorial(degree + 1)
+        samples = tuple((k, P.exact(v)) for k, v in offsets.items())
+        claim = (
+            samples, self.step, self.derivative, self.order, degree, P.exact(constant),
+            tuple(P.exact(w) for w in weights),
+        )
+
+        def build(**kw):
+            return [], P.Accuracy(self._apply(fn, specs, kw), *claim)
+
+        return [self._obligation(f"{fn.__name__}_order{self.order}", build, specs, source)]
+
+
 def _eval_assumption(fn: Callable, kw: Mapping[str, Any], key: str) -> P.Prop:
     """Evaluate one declared assumption against the traced arguments."""
     import inspect

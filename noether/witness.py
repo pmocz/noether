@@ -32,6 +32,7 @@ from .spec.prop import (
     Compare,
     Conj,
     Disj,
+    Accuracy,
     Exact,
     ForallIdx,
     HasDeriv,
@@ -405,4 +406,6 @@ def _truth(p: Prop, env, dims, index: Mapping[str, tuple]) -> bool:
         return True
     if isinstance(p, HasDeriv):
         raise _Unknown("a derivative hypothesis")
+    if isinstance(p, Accuracy):
+        raise _Unknown("an accuracy claim")
     raise _Unknown(f"proposition {type(p).__name__}")

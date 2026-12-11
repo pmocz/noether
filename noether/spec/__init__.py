@@ -20,6 +20,7 @@ from .prop import (
     positive,
 )
 from .properties import (
+    Accurate,
     Conserves,
     Custom,
     Equivariant,
@@ -35,6 +36,7 @@ from .properties import (
 from .trace import Obligation, build_obligation, opaque
 
 __all__ = [
+    "Accurate",
     "Conserves",
     "Custom",
     "Equivariant",

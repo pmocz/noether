@@ -29,6 +29,7 @@ from .prop import (
     Compare,
     Conj,
     Exact,
+    Accuracy,
     HasDeriv,
     Disj,
     ForallIdx,
@@ -226,6 +227,8 @@ def _rebuild(p: Prop, take, counter, values) -> Prop:
         return Pointwise(p.kind, take(p.over))
     if isinstance(p, HasDeriv):
         return HasDeriv(take(p.value), p.wrt, take(p.deriv))
+    if isinstance(p, Accuracy):
+        return p.map_leaves(take)
     if isinstance(p, ForallIdx):
         iv = IndexVar(f"i{next(counter)}")
         expanded = _rebuild(p.body(iv), take, counter, values)
@@ -255,6 +258,8 @@ def _map_values(p: Prop, fn) -> Prop:
         return Pointwise(p.kind, go(p.over))
     if isinstance(p, HasDeriv):
         return HasDeriv(go(p.value), p.wrt, go(p.deriv))
+    if isinstance(p, Accuracy):
+        return p.map_leaves(go)
     if isinstance(p, ForallIdx):
         return ForallIdx(go(p.over), p.body, _map_values(p._expanded, fn), p.ivar)
     raise SpecError(f"unknown proposition node {type(p).__name__}")

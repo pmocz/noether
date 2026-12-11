@@ -13,6 +13,7 @@ import Noether.Tactic.Attr
 import Noether.Tactic.Auto
 import Noether.Tactic.Deriv
 import Noether.Library.Leapfrog
+import Noether.Library.Accuracy
 
 /-!
 # Noether

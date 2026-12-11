@@ -17,6 +17,7 @@ from ..errors import NoetherError
 from ..ir.core import Expr, Var, subst
 from ..ir.guards import Site, sites
 from ..spec.prop import (
+    Accuracy,
     Compare,
     Conj,
     Disj,
@@ -83,11 +84,42 @@ def emit_prop(p: Prop) -> str:
         # alone, and the trailing name is the theorem's, the point of the derivative.
         w = lean_param(p.wrt)
         return f"HasDerivAt (fun {w} : ℝ => {_value(p.value)}) ({_value(p.deriv)}) {w}"
+    if isinstance(p, Accuracy):
+        # The samples are bound by the `fun`, not the theorem: the claim is about `f`.
+        f, x, m = _accuracy_names(p)
+        h = lean_param(p.step)
+        names = " ".join(lean_param(k) for k, _ in p.samples)
+        args = " ".join(f"({f} ({x} + {_value(s)} * {h}))" for _, s in p.samples)
+        return (
+            f"|(fun {names} : ℝ => {_value(p.value)}) {args} - iteratedDeriv {p.derivative} "
+            f"{f} {x}| ≤ {_value(p.constant)} * {m} * {h} ^ {p.order}"
+        )
     if isinstance(p, ForallIdx):
         if p._expanded is None or p.ivar is None:
             raise NoetherError("forall_idx was not expanded during tracing")
         return f"∀ {p.ivar.name}, {emit_prop(p._expanded)}"
     raise NoetherError(f"cannot emit proposition {type(p).__name__}")
+
+
+def _accuracy_names(p: Accuracy) -> tuple[str, str, str]:
+    """Names for the function, the point and the derivative bound, clear of the kernel's."""
+    taken = {lean_param(k) for k, _ in p.samples} | {lean_param(p.step)}
+
+    def fresh(n):
+        while n in taken:
+            n += "'"
+        return n
+
+    return fresh("f"), fresh("x"), fresh("M")
+
+
+def _accuracy_binders(p: Accuracy) -> str:
+    f, x, m = _accuracy_names(p)
+    h, k = lean_param(p.step), p.degree + 1
+    return (
+        f"({h} : ℝ) ({f} : ℝ → ℝ) ({x} {m} : ℝ) (hf : ContDiff ℝ {k} {f}) "
+        f"(hM : ∀ y, |iteratedDeriv {k} {f} y| ≤ {m}) (hh : 0 < {h})"
+    )
 
 
 def _value(v) -> str:
@@ -167,7 +199,8 @@ def build_theorem(
     _check_derivatives(obligation)
     side = collect_side_conditions(obligation)
 
-    parts = [binders(func)]
+    concl = obligation.conclusion
+    parts = [_accuracy_binders(concl) if isinstance(concl, Accuracy) else binders(func)]
     for i, hyp in enumerate(obligation.hypotheses):
         parts.append(f"(hyp{i} : {emit_prop(hyp)})")
     for sc in side:
@@ -213,10 +246,61 @@ def _check_derivatives(obligation: Obligation) -> None:
 
 
 def default_tactic(thm: LeanTheorem) -> str:
-    """``noether_deriv`` for a derivative claim, ``noether_auto`` for everything else."""
-    if isinstance(thm.obligation.conclusion, HasDeriv):
+    """``noether_deriv`` for a derivative claim, ``noether_stencil`` with the stencil's weights
+    for an accuracy claim, ``noether_auto`` for everything else."""
+    c = thm.obligation.conclusion
+    if isinstance(c, HasDeriv):
         return "noether_deriv"
+    if isinstance(c, Accuracy):
+
+        def vec(xs):
+            return "![" + ", ".join(f"({x.num} / {x.den} : ℝ)" for x in xs) + "]"
+
+        offsets = vec(s for _, s in c.samples)
+        return f"noether_stencil {c.degree} {c.derivative} {vec(c.weights)} {offsets}"
     return "noether_auto"
+
+
+def accuracy_gap(c: Accuracy) -> str:
+    """Why an accuracy claim fails, read off the weights: the first Taylor term they leave.
+
+    ``sum_j w_j f(x + s_j h) / h^d`` expands to ``sum_k f^(k)(x) h^(k-d) m_k / k!`` with
+    ``m_k = sum_j w_j s_j^k``, and the claim needs ``m_k = d!`` at ``k = d`` and 0 elsewhere.
+    """
+    from fractions import Fraction
+    from math import factorial
+
+    w = [Fraction(x.num, x.den) for x in c.weights]
+    s = [Fraction(x.num, x.den) for _, x in c.samples]
+    d, h = c.derivative, c.step
+    for k in range(c.degree + 1):
+        m = sum(wj * sj**k for wj, sj in zip(w, s))
+        want = factorial(d) if k == d else 0
+        if m == want:
+            continue
+        if k < d:
+            term = _term((m - want) / factorial(k), h, k - d, k)
+            return f"The weights leave {term}, which grows as {h} shrinks: it approximates nothing."
+        if k == d:
+            return f"The weights give {_term(m / want, h, 0, d)}, not {_term(Fraction(1), h, 0, d)}."
+        term = _term((m - want) / factorial(k), h, k - d, k)
+        return f"The weights leave {term}, so it is order {k - d}, not {c.order}."
+    return (
+        "Its weights, read at step 1, cancel every Taylor term the claim needs, so the kernel is "
+        f"not that weighted sum of its samples over {h}^{d}. Is it linear in them?"
+    )
+
+
+def _term(coef, h: str, power: int, k: int) -> str:
+    deriv = {0: "f(x)", 1: "f'(x)", 2: "f''(x)", 3: "f'''(x)"}.get(k, f"f^({k})(x)")
+    scale = "" if power == 0 else f"{h} " if power == 1 else f"{h}^{power} "
+    if coef == 1:
+        lead = ""
+    elif coef == -1:
+        lead = "-"
+    else:
+        lead = f"{coef} " if coef.denominator == 1 else f"({coef}) "
+    return f"`{lead}{scale}{deriv}`"
 
 
 def _kernel_defs(
