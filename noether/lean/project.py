@@ -179,12 +179,25 @@ def default_root(start: Path | None = None) -> Path:
         cand = d / "lean"
         if (cand / "lakefile.toml").exists():
             return cand
-    packaged = Path(__file__).resolve().parents[2] / "lean"
-    if (packaged / "lakefile.toml").exists():
-        return packaged
+    checkout = Path(__file__).resolve().parents[2] / "lean"
+    if (checkout / "lakefile.toml").exists():
+        return checkout  # running from a clone of noether itself
     raise NoetherError(
         "could not locate the Noether Lean project. Run `noether init` from "
         "your project root, or set NOETHER_LEAN_ROOT."
+    )
+
+
+def packaged_lean() -> Path:
+    """The Lean project `noether init` copies: `noether/_lean` in an installed wheel, or
+    `lean/` in a clone of the repository."""
+    here = Path(__file__).resolve()
+    for cand in (here.parents[1] / "_lean", here.parents[2] / "lean"):
+        if (cand / "lakefile.toml").exists():
+            return cand
+    raise NoetherError(
+        "this noether installation has no Lean project to copy; reinstall it from a release "
+        "or a clone of the repository"
     )
 
 

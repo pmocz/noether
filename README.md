@@ -95,10 +95,13 @@ Nothing hides behind the tick.
 Noether needs Python ≥ 3.10, JAX ≥ 0.6, and a Lean toolchain.
 
 ```bash
-pip install -e .
+pip install git+https://github.com/pmocz/noether        # or `pip install -e .` in a clone
 curl https://elan.lean-lang.org/elan-init.sh -sSf | sh   # if you don't have Lean
 noether init                                             # fetches Mathlib, builds support library
 ```
+
+`noether init` copies Noether's Lean project into `lean/` in your project, where the generated
+statements and your hand proofs will live. The wheel carries that project as `noether/_lean`.
 
 `noether init` runs `lake exe cache get`, so Mathlib arrives as prebuilt
 binaries — minutes rather than the hour a source build takes. Without Lean,

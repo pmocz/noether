@@ -15,7 +15,7 @@ from . import __version__, lean_eval
 from .api import KernelSpec, registry
 from .check import Checker
 from .errors import LeanNotFound, NoetherError
-from .lean.project import find_lake
+from .lean.project import find_lake, packaged_lean
 from .report import exit_code, github_annotations, ledger_from, render, render_markdown
 from .validate import ops_used, untested_primitives, validate
 
@@ -213,7 +213,7 @@ def _validate_lean(kernels: Sequence[KernelSpec]) -> int:
 
 def cmd_init(args) -> int:
     root = Path(args.directory or ".").resolve() / "lean"
-    packaged = Path(__file__).resolve().parents[1] / "lean"
+    packaged = packaged_lean()
     if root.exists():
         print(f"{root} already exists")
     else:

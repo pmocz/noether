@@ -1,0 +1,4 @@
+include lean/lakefile.toml lean/lean-toolchain lean/lake-manifest.json lean/Noether.lean
+graft lean/Noether
+prune lean/Noether/Generated
+prune lean/Noether/Proofs
