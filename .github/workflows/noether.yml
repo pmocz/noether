@@ -19,9 +19,9 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install elan
         run: |
@@ -32,7 +32,7 @@ jobs:
       # support library's build also changes with its sources. A miss on the full key still
       # restores Mathlib from the shorter one.
       - name: Cache the Lean toolchain, Mathlib and the support library
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.elan
@@ -56,17 +56,20 @@ jobs:
       # A pull request that changes what a kernel proves must show the new statement in its
       # diff: regenerate with `noether emit examples` and commit the result.
       - name: Generated statements match the committed ones
+        if: ${{ !cancelled() }}
         run: uv run noether emit --check examples
 
       # Each entry says whether a theorem proved under one statement, library and toolchain, so
       # a restored cache only skips Lean for obligations nothing has touched. A pull request's
       # entries are visible to that pull request alone.
       - name: Restore proof results
-        uses: actions/cache@v4
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v6
         with:
           path: .noether
           key: noether-proofs-${{ github.run_id }}
           restore-keys: noether-proofs-
 
       - name: Prove
+        if: ${{ !cancelled() }}
         run: uv run noether check --github --ledger ${{ github.event_name == 'schedule' && '--no-cache' || '' }} examples
