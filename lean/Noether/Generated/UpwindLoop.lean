@@ -19,6 +19,8 @@ open Noether.Generated.Spec.Upwind (upwind)
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 @[noether_simp] noncomputable def upwind_loop_body {n : ℕ} (x0 : ℝ) (x1 : Tensor [n]) : Tensor [n] :=
   let t0 : Tensor [n] := (upwind x1 x0)

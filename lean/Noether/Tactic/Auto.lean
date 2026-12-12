@@ -357,7 +357,7 @@ macro "noether_pointwise_field" : tactic =>
         try casesm* _ ∧ _
         try field_simp at *
         try simp only [mul_zero] at *
-        first | (field_simp; done) | (field_simp; ring1) | ring1)
+        first | done | (field_simp; done) | (field_simp; ring1) | ring1)
      done))
 
 /-- Tier-1 proof automation for generated obligations. -/

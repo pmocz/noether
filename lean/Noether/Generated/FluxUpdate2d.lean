@@ -17,6 +17,8 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 @[noether_simp] noncomputable def flux_update_2d {m n : ℕ} (F : Tensor [n, m]) (flux_x : Tensor [n, m]) (flux_y : Tensor [n, m]) (area_x : Tensor [n, m]) (area_y : Tensor [n, m]) (dt : ℝ) : Tensor [n, m] :=
   let t0 : Tensor [n, m] := (area_x * flux_x)

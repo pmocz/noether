@@ -17,6 +17,8 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 @[noether_simp] noncomputable def five_point_difference (um2 : ℝ) (um : ℝ) (up : ℝ) (up2 : ℝ) (h : ℝ) : ℝ :=
   let t0 : ℝ := ((8 : ℝ) * um)
