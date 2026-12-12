@@ -1,5 +1,7 @@
 # Noether
 
+[![PyPI](https://img.shields.io/pypi/v/noether-jax)](https://pypi.org/project/noether-jax/)
+
 **Prove mathematical properties of JAX code, through Lean 4 and Mathlib.**
 
 This is a prototype of the idea, by Philip Mocz (2026) and Claude Code.
