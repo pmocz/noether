@@ -1,4 +1,4 @@
-# Noether
+# noether
 
 [![Repo Status](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
 [![PyPI](https://img.shields.io/pypi/v/noether-jax)](https://pypi.org/project/noether-jax/)
