@@ -1,7 +1,9 @@
 # Noether
 
+[![Repo Status](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
 [![PyPI](https://img.shields.io/pypi/v/noether-jax)](https://pypi.org/project/noether-jax/)
 [![CI](https://github.com/pmocz/noether/actions/workflows/noether.yml/badge.svg?branch=main)](https://github.com/pmocz/noether/actions/workflows/noether.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 **Prove mathematical properties of JAX code, through Lean 4 and Mathlib.**
 
