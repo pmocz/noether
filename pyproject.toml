@@ -1,14 +1,31 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "noether"
+# `noether` is taken on PyPI. The import name stays `noether`.
+name = "noether-jax"
 version = "0.1.0"
 description = "Prove mathematical properties of JAX code through Lean 4"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Philip Mocz" }]
+keywords = ["jax", "lean", "lean4", "formal verification", "theorem proving", "numerical methods"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = ["jax>=0.6", "numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/pmocz/noether"
+Repository = "https://github.com/pmocz/noether"
+Issues = "https://github.com/pmocz/noether/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

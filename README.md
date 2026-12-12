@@ -95,10 +95,12 @@ Nothing hides behind the tick.
 Noether needs Python ≥ 3.10, JAX ≥ 0.6, and a Lean toolchain.
 
 ```bash
-pip install git+https://github.com/pmocz/noether        # or `pip install -e .` in a clone
+pip install noether-jax                                  # or `pip install -e .` in a clone
 curl https://elan.lean-lang.org/elan-init.sh -sSf | sh   # if you don't have Lean
 noether init                                             # fetches Mathlib, builds support library
 ```
+
+The PyPI package is `noether-jax`, because `noether` was taken; you still `import noether`.
 
 `noether init` copies Noether's Lean project into `lean/` in your project, where the generated
 statements and your hand proofs will live. The wheel carries that project as `noether/_lean`.
