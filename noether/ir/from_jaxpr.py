@@ -507,6 +507,8 @@ def _lower_transpose(ctx, eqn, args):
 def _lower_squeeze(ctx, eqn, args):
     if args[0].ty.shape == _erase_units(from_jax_shape(eqn.outvars[0].aval.shape)):
         return args[0]  # the squeezed axes were already dropped
+    if args[0].ty.rank == 1 and _is_unit_shape(args[0].ty.shape):
+        return ctx.prim("get", args, index=0)
     return ctx.prim("squeeze", args, dimensions=tuple(eqn.params["dimensions"]))
 
 

@@ -18,6 +18,7 @@ from typing import Any
 import jax
 
 from .errors import SpecError
+from .numpy_code import agree, call_kernel, from_numpy
 from .spec.properties import Custom, Property
 from .spec.trace import Obligation, is_tracing, kernel_call, tracing
 from .tracing import signature_specs, source_of
@@ -41,12 +42,18 @@ class KernelSpec:
     #: would otherwise change how every kernel checked after it is traced (float32 constants
     #: become float64 ones, and the statements, and their hashes, change with them).
     x64: bool = False
+    #: The NumPy original when `fn` came from `from_numpy`; checked against `fn` before use.
+    numpy_fn: Callable | None = None
+    _numpy_agrees: bool = False
 
     @property
     def name(self) -> str:
         return self.fn.__name__
 
     def build_obligations(self) -> list[Obligation]:
+        if self.numpy_fn is not None and not self._numpy_agrees:
+            agree(self.numpy_fn, self.specs)
+            self._numpy_agrees = True
         out: list[Obligation] = []
         with jax.enable_x64(self.x64), tracing():
             for prop in self.properties:
@@ -73,6 +80,7 @@ def prove(
     admit: Sequence[str] = (),
     expect_fail: Sequence[str] = (),
     witness: Mapping[str, Any] | Sequence[Mapping[str, Any]] = (),
+    numpy: bool = False,
     **kwargs,
 ) -> Callable:
     """Attach proof obligations to a JAX kernel.
@@ -120,6 +128,11 @@ def prove(
     (``conserves sum(u)``). A deliberately broken kernel keeps the checker honest:
     it passes the run by failing, and fails the run if it ever proves. The outcome
     is cached like a pass, so a known failure costs Lean nothing on the next run.
+
+    ``numpy=True`` says the kernel is written with NumPy rather than ``jax.numpy``. Noether
+    traces it through :func:`noether.numpy_code.from_numpy`, after checking on random inputs
+    that the traced version computes what NumPy computes. Calls outside Noether still run
+    NumPy.
     """
     subject: Callable | None = None
     if args and not isinstance(args[0], Property) and callable(args[0]):
@@ -161,15 +174,21 @@ def prove(
             witnesses=(witness,) if isinstance(witness, Mapping) else tuple(witness),
             x64=bool(jax.config.jax_enable_x64),
         )
+        if numpy:
+            spec.fn, spec.numpy_fn = from_numpy(fn), fn
         _REGISTRY.append(spec)
         fn.__noether__ = spec  # type: ignore[attr-defined]
-        traced = kernel_call(fn)
+        traced = kernel_call(spec.fn)
 
         # Outside Noether this is `fn`. While Noether traces another kernel that calls it, the
         # call stays a call, so that kernel's proofs can use this one's proved theorems.
         @functools.wraps(fn)
         def kernel(*a, **kw):
-            return traced(*a, **kw) if is_tracing() else fn(*a, **kw)
+            if not is_tracing():
+                return fn(*a, **kw)
+            if spec.numpy_fn is not None:
+                return call_kernel(traced, spec.fn, a, kw)
+            return traced(*a, **kw)
 
         kernel.__noether__ = spec  # type: ignore[attr-defined]
         return kernel

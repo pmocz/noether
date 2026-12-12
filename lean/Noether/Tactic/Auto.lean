@@ -376,6 +376,15 @@ macro "noether_exp_field" : tactic =>
         ring1)
      done))
 
+/-- Scalar identities about sums over fixed-size vectors assembled from slices and
+concatenates, such as conservation by a kernel that writes array slices in place. Writes every
+sum out term by term and closes the result with `ring`. -/
+macro "noether_fixed_sum" : tactic =>
+  `(tactic|
+    (simp [noether_simp, Tensor.sum, Tensor.get, Tensor.slice, Tensor.append,
+       Tensor.replicate, Fintype.sum_prod_type, Fin.sum_univ_succ]
+     ring1))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -418,6 +427,8 @@ macro_rules
        | (noether_pointwise_field; done)
        -- softmax-weighted sums: running maxima cancel as factors
        | (noether_exp_field; done)
+       -- sums over fixed-size vectors written slice by slice
+       | (noether_fixed_sum; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
        -- a conjunction, one part at a time
