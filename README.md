@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://github.com/pmocz/noether">
+    <img src="noether.svg" alt="noether" width="400"/>
+  </a>
+</p>
+
 # noether
 
 [![Repo Status](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
