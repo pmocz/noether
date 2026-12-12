@@ -1,6 +1,7 @@
 # Noether
 
 [![PyPI](https://img.shields.io/pypi/v/noether-jax)](https://pypi.org/project/noether-jax/)
+[![CI](https://github.com/pmocz/noether/actions/workflows/noether.yml/badge.svg?branch=main)](https://github.com/pmocz/noether/actions/workflows/noether.yml)
 
 **Prove mathematical properties of JAX code, through Lean 4 and Mathlib.**
 
@@ -11,7 +12,8 @@ your finite-volume update is conservative, your smoother preserves positivity,
 your operator is linear. Today you check that with a test at one grid size and
 one random seed.
 
-Noether turns the belief into a theorem.
+Noether turns the belief into a theorem. Install it with `pip install noether-jax`, plus a
+Lean toolchain (see [Install](#install)).
 
 ```python
 import jax.numpy as jnp
@@ -132,6 +134,14 @@ noether ops             # list translatable operations
 
 Proof obligations also run under pytest — `pytest -m noether` — so they live in
 CI beside the numerical tests. A declared failure reports as `xfail`.
+
+### NumPy code
+
+`prove(..., numpy=True)` proves a kernel written with `numpy` instead of `jax.numpy`, in-place
+slice updates included. Noether traces it on arrays that hold JAX values, refuses what NumPy and
+JAX would compute differently (writes through `reshape` views, out-of-bounds indices, branches on
+array values), and checks on random inputs that the traced kernel matches NumPy before proving
+anything. See `examples/numpy/upwind.py`.
 
 ### In CI
 
@@ -333,13 +343,14 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **48 properties**
-across 31 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **51 properties**
+across 34 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
 `examples/hamiltonian/`, a Lax-Friedrichs flux that holds a contact in `examples/riemann/`, and
-a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`. A verifier that
+a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`,
+and a NumPy upwind step with an outflow boundary in `examples/numpy/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
@@ -358,10 +369,10 @@ approximations:
 - closed-over constant arrays must be passed as arguments instead
 - `scan` carries must be a single tensor
 
-`tests/` holds the first regression tests (`pytest tests`): `pow`'s domain, and the cache,
-`expect_fail`, drift check and CI output. The negative controls in `broken.py` carry
-`expect_fail`, so `noether check examples` fails if one ever proves. The rest of the suite is
-the main outstanding work.
+`tests/` holds regression tests (`pytest tests`): `pow`'s domain, grid rolls, composition,
+the NumPy front end, and the cache, `expect_fail`, drift check and CI output. The negative
+controls in `broken.py` carry `expect_fail`, so `noether check examples` fails if one ever
+proves. The rest of the suite is the main outstanding work.
 
 ---
 
@@ -381,7 +392,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
-                    softmax, attention, LoRA, GroupNorm)
+                    softmax, attention, LoRA, GroupNorm), numpy/ (kernels written with NumPy)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the
