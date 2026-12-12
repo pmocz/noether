@@ -110,7 +110,7 @@ macro "noether_eval" : tactic =>
        Fin.sum_univ_succ, Fin.sum_univ_zero, Fin.prod_univ_succ, Fin.prod_univ_zero]
      try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, rollPerm, Tensor.slice, Tensor.append, Tensor.diff, Tensor.rows,
        Tensor.cols, Tensor.transpose, Tensor.select, Tensor.cmp₂, Tensor.replicate, Tensor.map,
-       Tensor.map₂, Tensor.mand, Tensor.mor, Tensor.ofInt, Tensor.replicateMask, Tensor.allTrue,
+       Tensor.map₂, Tensor.mand, Tensor.mor, Tensor.ofInt, Tensor.ofMask, Tensor.replicateMask, Tensor.allTrue,
        Tensor.row, Tensor.elem, List.getD, Fin.succ, Fin.castSucc, reduceClosedFinVal]
      try norm_num [List.getD, Real.sign_of_pos, Real.sign_of_neg, Real.sign_zero]
      try decide))

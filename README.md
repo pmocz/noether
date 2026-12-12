@@ -241,6 +241,9 @@ that this bounds E under the Courant condition, and that the condition is sharp.
 generated theorem *and* in the ledger, because a proof that silently leans on a
 forgotten assumption is the classic way to fool yourself.
 
+An order on an array holds at every index: `assume=[lambda rho: noether.gt(rho, 0.0)]` becomes
+`∀ i, rho i > 0`.
+
 ---
 
 ## How it works
@@ -326,12 +329,13 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **47 properties**
-across 29 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **48 properties**
+across 31 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
-`examples/hamiltonian/`, and a Lax-Friedrichs flux that holds a contact in `examples/riemann/`. A verifier that
+`examples/hamiltonian/`, a Lax-Friedrichs flux that holds a contact in `examples/riemann/`, and
+a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
@@ -367,7 +371,8 @@ noether/            the Python library
 lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
-examples/           finite volume (1D and a periodic 2D grid with constrained transport),
+examples/           finite volume (1D, a periodic 2D grid with constrained transport, and a
+                    moving contact that keeps velocity and pressure exactly),
                     time loop, heat smoother, negative controls,
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact

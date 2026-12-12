@@ -24,7 +24,7 @@ set_option maxHeartbeats 1000000
     Side condition: div: denominator is nonzero
 -/
 theorem constrained_transport_keeps_div_b {m n : ℕ} (bx : Tensor [n, m]) (by_ : Tensor [n, m]) (ez : Tensor [n, m]) (dx : ℝ) (dy : ℝ) (dt : ℝ) (hdom0 : ∀ i, ((Tensor.replicate dx) : Tensor [n, m]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate dy) : Tensor [n, m]) i ≠ 0) :
-    ((((bx - (((Tensor.replicate dt) * (ez - (Tensor.roll1 ez (1 : ℤ)))) / (Tensor.replicate dy))) - (Tensor.roll0 (bx - (((Tensor.replicate dt) * (ez - (Tensor.roll1 ez (1 : ℤ)))) / (Tensor.replicate dy))) (1 : ℤ))) / (Tensor.replicate dx)) + (((by_ + (((Tensor.replicate dt) * (ez - (Tensor.roll0 ez (1 : ℤ)))) / (Tensor.replicate dx))) - (Tensor.roll1 (by_ + (((Tensor.replicate dt) * (ez - (Tensor.roll0 ez (1 : ℤ)))) / (Tensor.replicate dx))) (1 : ℤ))) / (Tensor.replicate dy))) = (((bx - (Tensor.roll0 bx (1 : ℤ))) / (Tensor.replicate dx)) + ((by_ - (Tensor.roll1 by_ (1 : ℤ))) / (Tensor.replicate dy))) := by
+    (((((bx - (((Tensor.replicate dt) * (ez - (Tensor.roll1 ez (1 : ℤ)))) / (Tensor.replicate dy))) - (Tensor.roll0 (bx - (((Tensor.replicate dt) * (ez - (Tensor.roll1 ez (1 : ℤ)))) / (Tensor.replicate dy))) (1 : ℤ))) / (Tensor.replicate dx)) + (((by_ + (((Tensor.replicate dt) * (ez - (Tensor.roll0 ez (1 : ℤ)))) / (Tensor.replicate dx))) - (Tensor.roll1 (by_ + (((Tensor.replicate dt) * (ez - (Tensor.roll0 ez (1 : ℤ)))) / (Tensor.replicate dx))) (1 : ℤ))) / (Tensor.replicate dy))) : Tensor [n, m]) = ((((bx - (Tensor.roll0 bx (1 : ℤ))) / (Tensor.replicate dx)) + ((by_ - (Tensor.roll1 by_ (1 : ℤ))) / (Tensor.replicate dy))) : Tensor [n, m]) := by
   noether_auto
 
 

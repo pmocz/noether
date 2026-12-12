@@ -29,7 +29,7 @@ set_option maxHeartbeats 1000000
     Source: examples/finite_volume/compose.py
 -/
 theorem two_steps_linear_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) :
-    (two_steps_linear (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) = (((Tensor.replicate _alpha) * (two_steps_linear u c)) + ((Tensor.replicate _beta) * (two_steps_linear u2 c))) := by
+    ((two_steps_linear (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) : Tensor [n]) = ((((Tensor.replicate _alpha) * (two_steps_linear u c)) + ((Tensor.replicate _beta) * (two_steps_linear u2 c))) : Tensor [n]) := by
   noether_auto
 
 

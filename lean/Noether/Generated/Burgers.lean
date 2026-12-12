@@ -38,7 +38,7 @@ theorem burgers_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
     Source: examples/finite_volume/advection.py
 -/
 theorem burgers_equivariant_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
-    (burgers (Tensor.roll u (1 : ℤ)) lam) = (Tensor.roll (burgers u lam) (1 : ℤ)) := by
+    ((burgers (Tensor.roll u (1 : ℤ)) lam) : Tensor [n]) = ((Tensor.roll (burgers u lam) (1 : ℤ)) : Tensor [n]) := by
   noether_auto
 
 

@@ -325,6 +325,41 @@ macro "noether_branch_field" : tactic =>
             first | rfl | (field_simp; done) | (field_simp; ring1)
           done)))
 
+open Lean Elab Tactic Meta in
+/-- Instantiates at the index `i` every hypothesis quantified over `i`'s index set: a side
+condition `∀ j, t j ≠ 0` becomes `t i ≠ 0`, which `field_simp` can use there. -/
+elab "noether_at_index " x:ident : tactic => withMainContext do
+  let xe ← Term.elabTerm x none
+  let xt ← inferType xe
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← whnfR (← instantiateMVars d.type)
+    let .forallE _ dom _ _ := ty | continue
+    unless ← isDefEq dom xt do continue
+    let pf := mkApp d.toExpr xe
+    let t ← inferType pf
+    liftMetaTactic fun g => do
+      let (_, g) ← (← g.assert (← mkFreshUserName `hi) t pf).intro1P
+      return [g]
+
+/-- A pointwise rational identity between tensors: a finite-volume update divided back into
+primitive variables. Each equation goes down to one index and the side conditions are taken at
+that index. `simp` states a quotient's side condition as a conjunction, so the parts are split
+out; then `field_simp` runs on them and the goal together, as in `noether_branch_field`. It
+leaves `x ≠ d * 0` where a side condition had a denominator `d`, which is folded back. -/
+macro "noether_pointwise_field" : tactic =>
+  `(tactic|
+    (intros
+     (repeat' apply And.intro) <;>
+       (funext i
+        noether_at_index i
+        simp [noether_simp, noether_equiv] at *
+        try casesm* _ ∧ _
+        try field_simp at *
+        try simp only [mul_zero] at *
+        first | (field_simp; done) | (field_simp; ring1) | ring1)
+     done))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -363,6 +398,8 @@ macro_rules
        | (noether_split; done)
        -- piecewise rational identities: a Riemann solver's branches
        | (noether_branch_field; done)
+       -- pointwise rational identities: an update divided back into primitives
+       | (noether_pointwise_field; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
        -- a conjunction, one part at a time

@@ -37,7 +37,7 @@ theorem upwind_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (hyp0 : c ≥ (0
     Source: examples/finite_volume/compose.py
 -/
 theorem upwind_equivariant_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (hyp0 : c ≥ (0 : ℝ)) (hyp1 : c ≤ (1 : ℝ)) :
-    (upwind (Tensor.roll u (1 : ℤ)) c) = (Tensor.roll (upwind u c) (1 : ℤ)) := by
+    ((upwind (Tensor.roll u (1 : ℤ)) c) : Tensor [n]) = ((Tensor.roll (upwind u c) (1 : ℤ)) : Tensor [n]) := by
   noether_auto
 
 /-- `preserves nonneg(u)`

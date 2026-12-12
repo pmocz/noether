@@ -36,7 +36,7 @@ theorem two_steps_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (hyp0 : c ≥
     Source: examples/finite_volume/compose.py
 -/
 theorem two_steps_equivariant_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (hyp0 : c ≥ (0 : ℝ)) (hyp1 : c ≤ (1 : ℝ)) :
-    (two_steps (Tensor.roll u (1 : ℤ)) c) = (Tensor.roll (two_steps u c) (1 : ℤ)) := by
+    ((two_steps (Tensor.roll u (1 : ℤ)) c) : Tensor [n]) = ((Tensor.roll (two_steps u c) (1 : ℤ)) : Tensor [n]) := by
   noether_auto
 
 /-- `preserves nonneg(u)`

@@ -36,14 +36,14 @@ theorem advect_conserves_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     Source: examples/finite_volume/advection.py
 -/
 theorem advect_equivariant_u {n : ℕ} (u : Tensor [n]) (c : ℝ) :
-    (advect (Tensor.roll u (1 : ℤ)) c) = (Tensor.roll (advect u c) (1 : ℤ)) := by
+    ((advect (Tensor.roll u (1 : ℤ)) c) : Tensor [n]) = ((Tensor.roll (advect u c) (1 : ℤ)) : Tensor [n]) := by
   noether_auto
 
 /-- `linear in u`
     Source: examples/finite_volume/advection.py
 -/
 theorem advect_linear_u {n : ℕ} (u : Tensor [n]) (c : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) :
-    (advect (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) = (((Tensor.replicate _alpha) * (advect u c)) + ((Tensor.replicate _beta) * (advect u2 c))) := by
+    ((advect (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) c) : Tensor [n]) = ((((Tensor.replicate _alpha) * (advect u c)) + ((Tensor.replicate _beta) * (advect u2 c))) : Tensor [n]) := by
   noether_auto
 
 

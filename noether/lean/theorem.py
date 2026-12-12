@@ -10,6 +10,7 @@ line to the trust ledger.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -67,7 +68,7 @@ class LeanTheorem:
 
 def emit_prop(p: Prop) -> str:
     if isinstance(p, Compare):
-        return f"{_value(p.lhs)} {p.op} {_value(p.rhs)}"
+        return _emit_compare(p)
     if isinstance(p, Conj):
         return " ∧ ".join(f"({emit_prop(q)})" for q in p.parts)
     if isinstance(p, Disj):
@@ -120,6 +121,33 @@ def _accuracy_binders(p: Accuracy) -> str:
         f"({h} : ℝ) ({f} : ℝ → ℝ) ({x} {m} : ℝ) (hf : ContDiff ℝ {k} {f}) "
         f"(hM : ∀ y, |iteratedDeriv {k} {f} y| ≤ {m}) (hh : 0 < {h})"
     )
+
+
+def _tensor_type(v) -> str | None:
+    ty = getattr(v, "ty", None)
+    if isinstance(v, Expr) and ty is not None and getattr(ty, "shape", None):
+        return lean_type(ty)
+    return None
+
+
+def _emit_compare(p: Compare) -> str:
+    """Equality of tensors is equality of functions, with each side's type written out: a side
+    built from scalars alone, `replicate u * replicate 1`, gives Lean no shape to infer. An
+    order between tensors holds at every index, with a scalar side compared to each element."""
+    lhs, rhs = _value(p.lhs), _value(p.rhs)
+    lty, rty = _tensor_type(p.lhs), _tensor_type(p.rhs)
+    if lty is None and rty is None:
+        return f"{lhs} {p.op} {rhs}"
+    if p.op in ("=", "≠"):
+        ty = lty or rty
+        return f"({lhs} : {ty}) {p.op} ({rhs} : {ty})"
+    text = lhs + rhs
+    i = "i"
+    while re.search(rf"(?<![\w']){re.escape(i)}(?![\w'])", text):
+        i += "'"
+    lhs = f"(({lhs} : {lty}) {i})" if lty else lhs
+    rhs = f"(({rhs} : {rty}) {i})" if rty else rhs
+    return f"∀ {i}, {lhs} {p.op} {rhs}"
 
 
 def _value(v) -> str:

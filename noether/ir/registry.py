@@ -488,6 +488,21 @@ register(
 )
 
 
+register(
+    OpDef(
+        "of_bool",
+        "structural",
+        _of_int_shape,
+        lambda x: np.asarray(x, np.float64),
+        lambda args, params: (
+            f"(if {args[0]} then (1 : ℝ) else 0)"
+            if params.get("_scalar")
+            else f"(Tensor.ofMask {args[0]})"
+        ),
+    )
+)
+
+
 def _diff_shape(tys, params) -> Type:
     if tys[0].rank != 1:
         raise ShapeError("diff is supported for rank-1 arrays only")

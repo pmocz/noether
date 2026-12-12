@@ -103,6 +103,11 @@ theorem ext_iff {a b : Tensor s} : a = b ↔ ∀ i, a i = b i := funext_iff
 @[simp] theorem select_apply (m : Mask s) (a b : Tensor s) (i) :
     select m a b i = if m i then a i else b i := rfl
 
+/-- A mask as a tensor of ones and zeros, what `jnp.astype(float)` of a comparison gives. -/
+@[implicit_reducible] def ofMask (m : Mask s) : Tensor s := fun i => if m i then 1 else 0
+
+@[simp] theorem ofMask_apply (m : Mask s) (i) : ofMask m i = if m i then 1 else 0 := rfl
+
 /-! ## Reductions -/
 
 /-- Sum over every index. -/

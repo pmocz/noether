@@ -413,7 +413,9 @@ def _lower_select(ctx, eqn, args):
 def _lower_identity(ctx, eqn, args):
     src, dst = eqn.invars[0].aval, eqn.outvars[0].aval
     if dtype_of(src) != dtype_of(dst):
-        if dtype_of(src) in (INT, BOOL) and dtype_of(dst) == REAL:
+        if dtype_of(src) == BOOL and dtype_of(dst) == REAL:
+            return ctx.prim("of_bool", args)
+        if dtype_of(src) == INT and dtype_of(dst) == REAL:
             return ctx.prim("of_int", args)
         raise UnsupportedPrimitive(
             f"{eqn.primitive.name} ({src.dtype} -> {dst.dtype})",

@@ -41,14 +41,14 @@ theorem smooth_conserves_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0
     Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_linear_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (u2 : Tensor [n]) (_alpha : ℝ) (_beta : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
-    (smooth (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) k) = (((Tensor.replicate _alpha) * (smooth u k)) + ((Tensor.replicate _beta) * (smooth u2 k))) := by
+    ((smooth (((Tensor.replicate _alpha) * u) + ((Tensor.replicate _beta) * u2)) k) : Tensor [n]) = ((((Tensor.replicate _alpha) * (smooth u k)) + ((Tensor.replicate _beta) * (smooth u2 k))) : Tensor [n]) := by
   noether_auto
 
 /-- `equivariant under shift+1(u)`
     Source: examples/heat_smoother/smoother.py
 -/
 theorem smooth_equivariant_u {n : ℕ} (u : Tensor [n]) (k : ℝ) (hyp0 : k ≥ (0 : ℝ)) (hyp1 : k ≤ (0.5 : ℝ)) :
-    (smooth (Tensor.roll u (1 : ℤ)) k) = (Tensor.roll (smooth u k) (1 : ℤ)) := by
+    ((smooth (Tensor.roll u (1 : ℤ)) k) : Tensor [n]) = ((Tensor.roll (smooth u k) (1 : ℤ)) : Tensor [n]) := by
   noether_auto
 
 /-- `preserves nonneg(u)`
