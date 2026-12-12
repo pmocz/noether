@@ -311,7 +311,7 @@ def _replicate_shape(tys, params) -> Type:
     return Type(tys[0].dtype, tuple(params["shape"]))
 
 
-def _replicate_impl(x, *, shape):
+def _replicate_impl(x, *, shape, explicit=False):
     return np.broadcast_to(np.asarray(x), shape).copy()
 
 
@@ -324,6 +324,8 @@ register(
         lambda args, params: (
             f"(Tensor.replicateMask {args[0]})"
             if params.get("_arg_dtypes", (None,))[0] == BOOL
+            else f"(Tensor.replicate {args[0]} : Tensor {list(params['shape'])})"
+            if params.get("explicit")
             else f"(Tensor.replicate {args[0]})"
         ),
         note="broadcast of a scalar to a full shape; the shape is recovered from "
@@ -422,6 +424,14 @@ register(
 )
 
 
+def _render_slice(args, params) -> str:
+    lo, hi = params["start"][0], params["limit"][0]
+    if isinstance(lo, int) and isinstance(hi, int):
+        # A numeric length is spelled out: inside `a * replicate c` Lean has no other source.
+        return f"(Tensor.slice {args[0]} {lo} (m := {hi - lo}))"
+    return f"(Tensor.slice {args[0]} {lo})"
+
+
 def _slice_shape(tys, params) -> Type:
     start, limit, stride = params["start"], params["limit"], params["stride"]
     if any(s != 1 for s in stride):
@@ -438,7 +448,24 @@ register(
         lambda x, *, start, limit, stride: x[
             tuple(slice(a, b, c) for a, b, c in zip(start, limit, stride))
         ],
-        lambda args, params: f"(Tensor.slice {args[0]} {params['start'][0]})",
+        lambda args, params: _render_slice(args, params),
+    )
+)
+
+
+def _get_shape(tys, params) -> Type:
+    if tys[0].rank != 1:
+        raise ShapeError("get reads one entry of a rank-1 array")
+    return Type(tys[0].dtype, ())
+
+
+register(
+    OpDef(
+        "get",
+        "structural",
+        _get_shape,
+        lambda x, *, index: np.asarray(x)[index],
+        lambda args, params: f"(Tensor.get {args[0]} {params['index']})",
     )
 )
 

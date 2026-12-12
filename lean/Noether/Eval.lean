@@ -108,7 +108,7 @@ macro "noether_eval" : tactic =>
      try simp only [Tensor.sum, Tensor.prod, Tensor.mean, Tensor.dot, Tensor.matvec,
        Tensor.matmul, Idx.sum_cons, Idx.sum_nil, Idx.prod_cons, Idx.prod_nil, Idx.card,
        Fin.sum_univ_succ, Fin.sum_univ_zero, Fin.prod_univ_succ, Fin.prod_univ_zero]
-     try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, rollPerm, Tensor.slice, Tensor.append, Tensor.diff, Tensor.rows,
+     try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, rollPerm, Tensor.slice, Tensor.get, Tensor.append, Tensor.diff, Tensor.rows,
        Tensor.cols, Tensor.transpose, Tensor.select, Tensor.cmp₂, Tensor.replicate, Tensor.map,
        Tensor.map₂, Tensor.mand, Tensor.mor, Tensor.ofInt, Tensor.ofMask, Tensor.replicateMask, Tensor.allTrue,
        Tensor.row, Tensor.elem, List.getD, Fin.succ, Fin.castSucc, reduceClosedFinVal]

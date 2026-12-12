@@ -360,6 +360,22 @@ macro "noether_pointwise_field" : tactic =>
         first | done | (field_simp; done) | (field_simp; ring1) | ring1)
      done))
 
+/-- An identity between softmax-weighted sums at a fixed length, such as blockwise attention
+against the plain one: `exp (a - m) = exp a / exp m` takes every running maximum out as a
+factor that cancels, so the maxima need no case split. Each entry of the vector is checked
+on its own, with its sums written out term by term. -/
+macro "noether_exp_field" : tactic =>
+  `(tactic|
+    (funext i
+     rcases i with ⟨i, ⟨⟩⟩
+     fin_cases i <;>
+       (simp [noether_simp, Tensor.get, Tensor.slice, Tensor.append, Tensor.dot, Tensor.sum,
+          Tensor.select, Tensor.replicate, Tensor.replicateMask, Tensor.map,
+          Fintype.sum_prod_type, Fin.sum_univ_succ, Real.exp_sub]
+        field_simp
+        ring1)
+     done))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -400,6 +416,8 @@ macro_rules
        | (noether_branch_field; done)
        -- pointwise rational identities: an update divided back into primitives
        | (noether_pointwise_field; done)
+       -- softmax-weighted sums: running maxima cancel as factors
+       | (noether_exp_field; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
        -- a conjunction, one part at a time

@@ -369,7 +369,9 @@ def _lower_reshape(ctx, eqn, args):
         return x  # the identity, or only unit axes added or removed: the same elements in order
     if x.ty.rank == 0 and _is_unit_shape(new):
         return x
-    if _is_unit_shape(x.ty.shape) and new == ():
+    if _is_unit_shape(x.ty.shape) and _erase_units(new) == ():
+        if x.ty.rank == 1:
+            return ctx.prim("get", (x,), index=0)
         return ctx.prim("squeeze", (x,), dimensions=tuple(range(x.ty.rank)))
     raise UnsupportedPrimitive(
         f"reshape {x.ty} -> {new}",
@@ -510,6 +512,11 @@ def _lower_squeeze(ctx, eqn, args):
 
 @handler("concatenate")
 def _lower_concat(ctx, eqn, args):
+    if any(a.ty.rank == 0 for a in args) and all(a.ty.rank <= 1 for a in args):
+        # One-element pieces were lowered as scalars; stacking them builds a vector.
+        args = [ctx.bind(ctx.prim("replicate", (a,), shape=(1,), explicit=True))
+                if a.ty.rank == 0 else a for a in args]
+        return ctx.prim("concatenate", args, dimension=0)
     _require_all_axes(eqn, args, "concatenate")
     return ctx.prim("concatenate", args, dimension=int(eqn.params["dimension"]))
 
@@ -525,6 +532,36 @@ def _lower_slice(ctx, eqn, args):
         limit=from_jax_shape(eqn.params["limit_indices"]),
         stride=tuple(int(s) for s in strides),
     )
+
+
+@handler("dynamic_slice")
+def _lower_dynamic_slice(ctx, eqn, args):
+    """``lax.dynamic_slice`` at starts known when tracing: a static slice. JAX clamps each start
+    into ``[0, dim - size]``, so a window past the end shifts back to overlap the one before."""
+    x, *starts = args
+    if not all(isinstance(s, Lit) for s in starts):
+        raise UnsupportedPrimitive(
+            "dynamic_slice at a start computed while the kernel runs",
+            hint="only starts that are constants when tracing are modelled; under "
+            "jax.disable_jit() a lax.scan unrolls and its counter becomes one",
+        )
+    dims = eqn.invars[0].aval.shape
+    sizes = eqn.params["slice_sizes"]
+    lo = [min(max(int(s.value), 0), int(d) - int(z)) for s, d, z in zip(starts, dims, sizes)]
+    where = _axis_map(eqn.invars[0].aval, x)
+    start = tuple(a for a, w in zip(lo, where) if w is not None)
+    limit = tuple(a + int(z) for a, z, w in zip(lo, sizes, where) if w is not None)
+    if start == (0,) * len(start) and limit == x.ty.shape:
+        return x
+    held = _bound_value(ctx, x)
+    if isinstance(held, Prim) and held.op == "replicate" and held.ty.dtype == x.ty.dtype:
+        # Every window of a constant array is that constant (an all-true key mask).
+        shape = tuple(b - a for a, b in zip(start, limit))
+        return held.args[0] if _is_unit_shape(shape) else ctx.prim("replicate", held.args, shape=shape)
+    if len(start) == 1 and limit[0] - start[0] == 1:
+        # A one-element window holds no axis: lowered, it is the entry inside.
+        return ctx.prim("get", [x], index=start[0])
+    return ctx.prim("slice", [x], start=start, limit=limit, stride=(1,) * len(start))
 
 
 @handler("split")
@@ -617,9 +654,20 @@ def _lower_dot(ctx, eqn, args):
     if a.ty.rank == 2 and b.ty.rank == 1 and lc == (0,) and rc == (0,):
         # `vᵀ w`: the matrix's columns weighted by the vector, an attention read-out.
         return ctx.prim("matvec", (ctx.bind(ctx.prim("transpose", (a,), permutation=(1, 0))), b))
+    if (a.ty.rank == 0 or b.ty.rank == 0) and lc == () and rc == ():
+        # A scalar against an array with nothing contracted: scaling.
+        shape = b.ty.shape if a.ty.rank == 0 else a.ty.shape
+        return ctx.prim("mul", tuple(_broadcast(ctx, [a, b], shape)))
+    if a.ty.rank == 1 and b.ty.rank == 1 and lc == () and rc == ():
+        # The outer product, `a[:, None] * b[None, :]`: attention scores at head dim 1.
+        shape = (a.ty.shape[0], b.ty.shape[0])
+        cols = ctx.bind(ctx.prim("cols", (a,), shape=shape, along="cols"))
+        rows = ctx.bind(ctx.prim("rows", (b,), shape=shape, along="rows"))
+        return ctx.prim("mul", (cols, rows))
     raise UnsupportedPrimitive(
         f"dot_general with contraction {lc}x{rc} on ranks ({a.ty.rank}, {b.ty.rank})",
-        hint="modelled contractions: vector·vector, matrix·vector, matrix·matrix",
+        hint="modelled contractions: vector·vector, matrix·vector, matrix·matrix, "
+        "a scalar times an array, and the outer product of two vectors",
     )
 
 

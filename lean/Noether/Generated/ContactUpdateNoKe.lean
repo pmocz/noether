@@ -21,8 +21,8 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 8000
 
 @[noether_simp] noncomputable def _roll_static (a : ℝ) : Tensor [1] :=
-  let t0 : Tensor [1] := (Tensor.slice a 0)
-  let t1 : Tensor [0] := (Tensor.slice a 0)
+  let t0 : Tensor [1] := (Tensor.slice a 0 (m := 1))
+  let t1 : Tensor [0] := (Tensor.slice a 0 (m := 0))
   let t2 : Tensor [1] := (t0 ++ᵗ t1)
   t2
 
@@ -33,7 +33,7 @@ set_option maxRecDepth 8000
     Side condition: div: denominator is nonzero
 -/
 theorem contact_update_no_ke_keeps_u_and_p {n : ℕ} (rho : Tensor [n]) (mass : Tensor [n]) (u : ℝ) (P : ℝ) (gamma : ℝ) (dx : ℝ) (dt : ℝ) (hyp0 : ∀ i, ((rho : Tensor [n]) i) > (0 : ℝ)) (hyp1 : P > (0 : ℝ)) (hyp2 : gamma > (1 : ℝ)) (hyp3 : dx > (0 : ℝ)) (hyp4 : dt > (0 : ℝ)) (hdom0 : ∀ i, ((rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ))))) : Tensor [n]) i ≠ 0) (hdom1 : (dx) ≠ 0) (hdom2 : ((gamma - (1 : ℝ))) ≠ 0) :
-    (((((rho * (Tensor.replicate u)) - ((Tensor.replicate (dt / dx)) * ((((Tensor.replicate u) * mass) + (Tensor.replicate P)) - (Tensor.roll (((Tensor.replicate u) * mass) + (Tensor.replicate P)) (1 : ℤ))))) / (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))) : Tensor [n]) = (((Tensor.replicate u) * (Tensor.replicate (1 : ℝ))) : Tensor [n])) ∧ ((((Tensor.replicate (gamma - (1 : ℝ))) * ((((Tensor.replicate (P / (gamma - (1 : ℝ)))) + (((Tensor.replicate (0.5 : ℝ)) * rho) * (Tensor.replicate (u ^ (2 : ℕ))))) - (Tensor.replicate ((dt / dx) * ((((gamma / (gamma - (1 : ℝ))) * P) * u) - (Tensor.squeeze (_roll_static (((gamma / (gamma - (1 : ℝ))) * P) * u))))))) - (((Tensor.replicate (0.5 : ℝ)) * (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))) * (Tensor.map (fun x => x ^ (2 : ℕ)) (((rho * (Tensor.replicate u)) - ((Tensor.replicate (dt / dx)) * ((((Tensor.replicate u) * mass) + (Tensor.replicate P)) - (Tensor.roll (((Tensor.replicate u) * mass) + (Tensor.replicate P)) (1 : ℤ))))) / (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))))))) : Tensor [n]) = (((Tensor.replicate P) * (Tensor.replicate (1 : ℝ))) : Tensor [n])) := by
+    (((((rho * (Tensor.replicate u)) - ((Tensor.replicate (dt / dx)) * ((((Tensor.replicate u) * mass) + (Tensor.replicate P)) - (Tensor.roll (((Tensor.replicate u) * mass) + (Tensor.replicate P)) (1 : ℤ))))) / (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))) : Tensor [n]) = (((Tensor.replicate u) * (Tensor.replicate (1 : ℝ))) : Tensor [n])) ∧ ((((Tensor.replicate (gamma - (1 : ℝ))) * ((((Tensor.replicate (P / (gamma - (1 : ℝ)))) + (((Tensor.replicate (0.5 : ℝ)) * rho) * (Tensor.replicate (u ^ (2 : ℕ))))) - (Tensor.replicate ((dt / dx) * ((((gamma / (gamma - (1 : ℝ))) * P) * u) - (Tensor.get (_roll_static (((gamma / (gamma - (1 : ℝ))) * P) * u)) 0))))) - (((Tensor.replicate (0.5 : ℝ)) * (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))) * (Tensor.map (fun x => x ^ (2 : ℕ)) (((rho * (Tensor.replicate u)) - ((Tensor.replicate (dt / dx)) * ((((Tensor.replicate u) * mass) + (Tensor.replicate P)) - (Tensor.roll (((Tensor.replicate u) * mass) + (Tensor.replicate P)) (1 : ℤ))))) / (rho - ((Tensor.replicate (dt / dx)) * (mass - (Tensor.roll mass (1 : ℤ)))))))))) : Tensor [n]) = (((Tensor.replicate P) * (Tensor.replicate (1 : ℝ))) : Tensor [n])) := by
   noether_auto
 
 

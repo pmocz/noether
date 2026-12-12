@@ -159,6 +159,10 @@ def slice {n : ℕ} (t : Tensor [n]) (start : ℕ) {m : ℕ} (h : start + m ≤ 
     Tensor [m] :=
   fun i => t (⟨start + i.1, by omega⟩, i.2)
 
+/-- One entry of a vector, `t[k]`. -/
+def get {n : ℕ} (t : Tensor [n]) (k : ℕ) (h : k < n := by omega) : ℝ :=
+  t (⟨k, h⟩, ())
+
 /-- Concatenation of two vectors, `jnp.concatenate([a, b])`: `a`'s entries, then `b`'s. -/
 def append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) : Tensor [n + m] :=
   fun i =>
