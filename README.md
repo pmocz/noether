@@ -251,6 +251,15 @@ about every grid size.
 `positivity` or the branch's hypotheses fix, and hands `nlinarith` each root's sign and square.
 That is what a flux limiter's `lambda(R) <= 1/3` or `R lambda(R) <= 1` needs.
 
+Signs through any primitive go forward, in the style of Aeneas's `step`. A lemma tagged
+`@[noether_step]` specifies one primitive: `Pos a → Pos b → Pos (a / b)`, `Pos (map exp t)`,
+`0 ≤ x → 0 ≤ y → 0 ≤ x * y`. `noether_step` walks a kernel's `let`s in order, applies every spec
+whose premises it can discharge, and records the conclusions as facts about each intermediate.
+That proves a decay source's exact update, a harmonic-mean face diffusivity and a sound speed
+positive (`examples/positivity/sources.py`), none of which the fixed sign decomposition reaches.
+A new primitive needs one lemma in `lean/Noether/Lemmas/Step.lean`, and you can tag lemmas of
+your own the same way.
+
 `lean/Noether/Library/` holds theorems about numerical schemes in general, stated on Mathlib's
 matrices rather than generated from a kernel. They reach code Noether cannot trace, such as a
 finite-element solver: the theorem says what the scheme does given properties of its operators,
@@ -351,14 +360,15 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **51 properties**
-across 34 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **54 properties**
+across 38 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
 `examples/hamiltonian/`, a Lax-Friedrichs flux that holds a contact in `examples/riemann/`, and
 a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`,
-and a NumPy upwind step with an outflow boundary in `examples/numpy/`. A verifier that
+a NumPy upwind step with an outflow boundary in `examples/numpy/`, and forward Euler on a
+decay source, claimed positive for every step size, in `examples/positivity/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
@@ -400,7 +410,8 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
-                    softmax, attention, LoRA, GroupNorm), numpy/ (kernels written with NumPy)
+                    softmax, attention, LoRA, GroupNorm), numpy/ (kernels written with NumPy),
+                    positivity/ (signs through exponentials, quotients and square roots)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the

@@ -1,6 +1,7 @@
 import Noether.Lemmas.Sum
 import Noether.Lemmas.Positivity
 import Noether.Scan
+import Noether.Tactic.Step
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Positivity
@@ -12,7 +13,7 @@ The tier-1 automation.  It normalises with the `noether_simp` set -- which holds
 both the `Tensor` reduction lemmas and the equation lemmas of generated
 definitions -- and then tries the standard closers.
 
-There are four shapes of goal it knows about:
+There are five shapes of goal it knows about:
 
 * **reduction goals** (`Conserves`): keep `roll` outside the sum so `sum_roll`
   fires, then close by `ring1`;
@@ -20,6 +21,8 @@ There are four shapes of goal it knows about:
   inward until both sides meet;
 * **pointwise goals** (`Linear`, `Preserves`): `funext` down to real arithmetic
   and let `ring1`/`linarith` finish, treating `t.roll k i` as an atom;
+* **sign goals through any primitive**: `noether_step` walks the kernel's `let`s forward
+  with the `@[noether_step]` specs, when `noether_pos`'s backward decomposition fails;
 * **loop goals**: a `Noether.iterate` in the statement means a time loop, so try
   `iterate_preserves` / `iterate_invariant` and recurse on the one-step goal.
   This is what makes a thousand-step time loop cost the same as one step.
@@ -395,6 +398,9 @@ macro_rules
        -- greedy `intros` would introduce the index and destroy the structure
        -- `noether_pos` decomposes.  Theorem binders are already in context.
        | (noether_pos; done)
+       -- forward through the kernel's lets with the primitives' specs (`Lemmas/Step.lean`),
+       -- for a sign that `noether_pos`'s fixed decomposition cannot reach
+       | (noether_step; done)
        | (intros
           first
        -- reductions and plain algebra

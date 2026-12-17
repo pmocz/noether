@@ -8,8 +8,11 @@ import Noether.Lemmas.Activation
 import Noether.Lemmas.Moments
 import Noether.Lemmas.Linear
 import Noether.Lemmas.Softmax
+import Noether.Lemmas.Step
 import Noether.Scan
 import Noether.Tactic.Attr
+import Noether.Tactic.StepAttr
+import Noether.Tactic.Step
 import Noether.Tactic.Auto
 import Noether.Tactic.Deriv
 import Noether.Library.Leapfrog

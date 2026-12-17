@@ -365,6 +365,33 @@ Design points:
 3. **`admit=True`** — records an explicit axiom. Legal, loud, and listed in the
    trust ledger forever.
 
+### 9.1.1 Primitive specifications
+
+`noether_auto`'s sign decomposition (`noether_nonneg`) is a fixed list of lemmas tried
+backwards on the inlined kernel. Adding a primitive meant adding a case to the tactic, and a
+value used twice was decomposed once per use.
+
+`noether_step` is the forward alternative, after Aeneas's `step`. A lemma tagged
+`@[noether_step]` specifies one primitive: its conclusion ends in the primitive applied to
+variables (the *subject*), and its premises are facts about those variables.
+
+```lean
+@[noether_step] theorem Pos.div {a b : Tensor s} (ha : Pos a) (hb : Pos b) : Pos (a / b)
+```
+
+The tactic unfolds the kernel in the goal, lifts its `let`s into the context and walks them in
+order. Each `let x := v` meets the specs whose subject matches `v`, found through a
+discrimination tree. Every spec whose premises discharge adds its conclusion, restated about
+`x`, as a hypothesis. Then `x` loses its value and is an atom from there on. A real-valued `x`
+also keeps `x = v`, so `linarith` can prove a premise such as `0 ≤ 1 - 2 * k`. A premise is
+discharged by assumption, `Nonneg` from `Pos`, `positivity` or `linarith` for a comparison, and
+one level of backward spec application for a subterm that is not a `let` of its own
+(`replicate c` inside `replicate c * u`). The theorems proved for a called kernel
+(`noether_spec`) count as specs, so a call is one step.
+
+The specs are proved lemmas, so they add nothing to the trust ledger. `noether_auto` tries
+`noether_step` after `noether_pos` and before anything that introduces the goal's binders.
+
 ### 9.2 Staleness
 
 The stub carries `-- noether-stmt-hash: abc123`. Change the Python, and the hash
