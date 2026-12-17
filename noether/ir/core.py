@@ -28,10 +28,15 @@ BOOL = "bool"
 
 @dataclass(frozen=True)
 class Type:
-    """A tensor type: element dtype plus a (possibly symbolic) shape."""
+    """A tensor type: element dtype plus a (possibly symbolic) shape.
+
+    For tuple types (``dtype == "tuple"``), ``elts`` carries the component types so that
+    tuple-valued loop bodies can be emitted with explicit Lean ``Prod`` types.
+    """
 
     dtype: str
     shape: Shape = ()
+    elts: tuple["Type", ...] = ()
 
     @property
     def rank(self) -> int:
@@ -42,9 +47,13 @@ class Type:
         return len(self.shape) == 0
 
     def vars(self) -> frozenset[str]:
+        if self.elts:
+            return frozenset().union(*(e.vars() for e in self.elts))
         return shape_vars(self.shape)
 
     def __str__(self) -> str:
+        if self.dtype == "tuple" and self.elts:
+            return "(" + ", ".join(str(e) for e in self.elts) + ")"
         dims = ",".join(str(d) for d in self.shape)
         return f"{self.dtype}[{dims}]"
 
@@ -134,6 +143,7 @@ class Proj(Expr):
     src: Expr
     index: int
     ty: Type
+    arity: int = 2
 
     def children(self):
         return (self.src,)
@@ -184,6 +194,53 @@ class Scan(Expr):
 
 
 @dataclass(frozen=True)
+class While(Expr):
+    """``lax.while_loop``: repeat ``body`` while ``cond`` holds.
+
+    Modelled in Lean by ``Noether.whileLoop`` (``iterate body (whileSteps cond body init) init``),
+    so every one-step invariant and conservation law lifts to the whole loop without needing a
+    termination proof.
+    """
+
+    cond: Func
+    body: Func
+    cond_consts: tuple[Expr, ...]
+    body_consts: tuple[Expr, ...]
+    init: tuple[Expr, ...]
+    num_carry: int
+    ty: Type
+
+    def children(self):
+        return self.cond_consts + self.body_consts + self.init
+
+    def __str__(self):
+        return f"while({self.cond.name}, {self.body.name}, init={self.init})"
+
+
+@dataclass(frozen=True)
+class Root(Expr):
+    """``lax.custom_root``: opaque implicit solve.
+
+    Modelled in Lean by ``Noether.customRoot params init``, which is completely uninterpreted:
+    a theorem proved about a kernel containing ``Root`` holds for *every* solver output,
+    including an unconverged iterative solve. ``solve_jaxpr`` is kept only for the NumPy
+    validation interpreter.
+    """
+
+    params: tuple[Expr, ...]
+    init: tuple[Expr, ...]
+    ty: Type
+    solve_jaxpr: Any = field(default=None, compare=False, repr=False, hash=False)
+    solve_args: tuple[Expr, ...] = field(default=(), compare=False, repr=False, hash=False)
+
+    def children(self):
+        return self.params + self.init
+
+    def __str__(self):
+        return f"custom_root(init={self.init})"
+
+
+@dataclass(frozen=True)
 class Binding:
     var: Var
     value: Expr
@@ -221,6 +278,9 @@ class Func:
                 if isinstance(node, Call):
                     out.append(node.func)
                 elif isinstance(node, Scan):
+                    out.append(node.body)
+                elif isinstance(node, While):
+                    out.append(node.cond)
                     out.append(node.body)
         return out
 
@@ -280,7 +340,7 @@ def subst(e: Expr, env: Mapping[str, Expr]) -> Expr:
     if isinstance(e, Tup):
         return Tup(tuple(subst(a, env) for a in e.elts), e.ty)
     if isinstance(e, Proj):
-        return Proj(subst(e.src, env), e.index, e.ty)
+        return Proj(subst(e.src, env), e.index, e.ty, e.arity)
     if isinstance(e, Call):
         return Call(e.func, tuple(subst(a, env) for a in e.args), e.ty)
     if isinstance(e, Scan):
@@ -293,8 +353,26 @@ def subst(e: Expr, env: Mapping[str, Expr]) -> Expr:
             e.num_carry,
             e.ty,
         )
+    if isinstance(e, While):
+        return While(
+            e.cond,
+            e.body,
+            tuple(subst(a, env) for a in e.cond_consts),
+            tuple(subst(a, env) for a in e.body_consts),
+            tuple(subst(a, env) for a in e.init),
+            e.num_carry,
+            e.ty,
+        )
+    if isinstance(e, Root):
+        return Root(
+            tuple(subst(a, env) for a in e.params),
+            tuple(subst(a, env) for a in e.init),
+            e.ty,
+            e.solve_jaxpr,
+            tuple(subst(a, env) for a in e.solve_args),
+        )
     raise TypeError(f"cannot substitute into {type(e).__name__}")
 
 
 def tuple_type(elts: Sequence[Expr]) -> Type:
-    return Type("tuple", ())
+    return Type("tuple", (), tuple(e.ty for e in elts))

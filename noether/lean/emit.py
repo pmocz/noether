@@ -26,10 +26,12 @@ from ..ir.core import (
     Lit,
     Prim,
     Proj,
+    Root,
     Scan,
     Tup,
     Type,
     Var,
+    While,
     free_vars,
 )
 from ..ir.inline import inline  # re-exported; the transform itself is IR-level
@@ -41,8 +43,11 @@ __all__ = [
     "emit_def",
     "emit_defs",
     "emit_expr",
+    "emit_root",
     "emit_scan",
+    "emit_while",
     "scan_parts",
+    "while_parts",
     "inline",
     "lean_literal",
     "lean_type",
@@ -69,6 +74,8 @@ def lean_type(ty: Type) -> str:
             hint="Tensor is real-valued; integer arrays (index maps, masks) "
             "have no Lean model yet",
         )
+    if ty.dtype == "tuple" and ty.elts:
+        return "(" + " × ".join(lean_type(e) for e in ty.elts) + ")"
     raise NoetherError(f"cannot render type {ty}")
 
 
@@ -124,12 +131,84 @@ def emit_expr(e: Expr) -> str:
         args = " ".join(emit_expr(a) for a in e.args)
         return f"({e.func.name} {args})" if args else e.func.name
     if isinstance(e, Proj):
-        return f"({emit_expr(e.src)}).{e.index + 1}"
+        return _emit_proj(emit_expr(e.src), e.index, e.arity)
     if isinstance(e, Tup):
         return "(" + ", ".join(emit_expr(x) for x in e.elts) + ")"
     if isinstance(e, Scan):
         return emit_scan(e)
+    if isinstance(e, While):
+        return emit_while(e)
+    if isinstance(e, Root):
+        return emit_root(e)
     raise NoetherError(f"cannot emit {type(e).__name__}")
+
+
+def _emit_proj(src: str, index: int, arity: int) -> str:
+    """Project element ``index`` out of a right-nested Lean ``Prod`` of ``arity`` elements."""
+    if arity <= 1:
+        return src
+    suffix = ".2" * index + (".1" if index < arity - 1 else "")
+    return f"({src}){suffix}"
+
+
+def _unpack_tuple_var(var: str, arity: int) -> list[str]:
+    if arity == 1:
+        return [var]
+    return [var + ".2" * j + (".1" if j < arity - 1 else "") for j in range(arity)]
+
+
+def emit_root(e: Root) -> str:
+    params = (
+        "()"
+        if not e.params
+        else emit_expr(e.params[0])
+        if len(e.params) == 1
+        else "(" + ", ".join(emit_expr(p) for p in e.params) + ")"
+    )
+    init = (
+        emit_expr(e.init[0])
+        if len(e.init) == 1
+        else "(" + ", ".join(emit_expr(x) for x in e.init) + ")"
+    )
+    return f"(Noether.customRoot {params} {init})"
+
+
+@dataclass(frozen=True)
+class WhileParts:
+    """The Lean pieces of a ``while_loop``: its cond, body step, and initial carry."""
+
+    cond: str
+    step: str
+    init: str
+    arity: int
+
+    def state_before(self, k: str) -> str:
+        return f"(Noether.iterate {self.step} ({k} : ℕ) {self.init})"
+
+    def carry_at(self, k: str) -> tuple[str, ...]:
+        st = self.state_before(k)
+        return tuple(_emit_proj(st, i, self.arity) for i in range(self.arity))
+
+
+def while_parts(e: While) -> WhileParts:
+    c_consts = " ".join(emit_expr(c) for c in e.cond_consts)
+    b_consts = " ".join(emit_expr(c) for c in e.body_consts)
+    init = (
+        emit_expr(e.init[0])
+        if e.num_carry == 1
+        else "(" + ", ".join(emit_expr(x) for x in e.init) + ")"
+    )
+    taken = set().union(*(free_vars(a) for a in (*e.cond_consts, *e.body_consts)))
+    c = "c'" if "c" in taken else "c"
+    c_args = " ".join(_unpack_tuple_var(c, e.num_carry))
+    cond = f"(fun {c} => {e.cond.name}{' ' + c_consts if c_consts else ''} {c_args})"
+    step = f"(fun {c} => {e.body.name}{' ' + b_consts if b_consts else ''} {c_args})"
+    return WhileParts(cond, step, init, e.num_carry)
+
+
+def emit_while(e: While) -> str:
+    parts = while_parts(e)
+    return f"(Noether.whileLoop {parts.cond} {parts.step} {parts.init})"
 
 
 def emit_scan(e: Scan) -> str:

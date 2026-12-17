@@ -113,6 +113,13 @@ theorem ext_iff {a b : Tensor s} : a = b ↔ ∀ i, a i = b i := funext_iff
 /-- Sum over every index. -/
 def sum (t : Tensor s) : ℝ := ∑ i, t i
 
+/-- Sum over the leading axis: reduces `(n :: s)` to `s`. -/
+@[implicit_reducible] def sum0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) : Tensor s :=
+  fun i => ∑ k : Fin n, t (k, i)
+
+@[simp] theorem sum0_apply {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (i : Idx s) :
+    t.sum0 i = ∑ k : Fin n, t (k, i) := rfl
+
 /-- Product over every index. -/
 def prod (t : Tensor s) : ℝ := ∏ i, t i
 
@@ -150,6 +157,17 @@ keeps `roll`, so the theorems already proved about it stay as they are. -/
     Tensor (n :: m :: s) :=
   fun i => t (i.1, rollPerm m k i.2.1, i.2.2)
 
+/-- Cyclic shift along the third axis: `(roll2 t k) (i, j, l, r) = t (i, j, l - k, r)`. -/
+@[implicit_reducible] def roll2 {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: p :: s)) (k : ℤ) :
+    Tensor (n :: m :: p :: s) :=
+  fun i => t (i.1, i.2.1, rollPerm p k i.2.2.1, i.2.2.2)
+
+/-- Cyclic shift along the fourth axis: `(roll3 t k) (i, j, l, q, r) = t (i, j, l, q - k, r)`. -/
+@[implicit_reducible] def roll3 {n m p q : ℕ} {s : Shape}
+    (t : Tensor (n :: m :: p :: q :: s)) (k : ℤ) :
+    Tensor (n :: m :: p :: q :: s) :=
+  fun i => t (i.1, i.2.1, i.2.2.1, rollPerm q k i.2.2.2.1, i.2.2.2.2)
+
 /-- First difference, `(diff t) i = t (i+1) - t i`. -/
 def diff {n : ℕ} (t : Tensor [n + 1]) : Tensor [n] :=
   fun i => t (i.1.succ, i.2) - t (i.1.castSucc, i.2)
@@ -159,9 +177,28 @@ def slice {n : ℕ} (t : Tensor [n]) (start : ℕ) {m : ℕ} (h : start + m ≤ 
     Tensor [m] :=
   fun i => t (⟨start + i.1, by omega⟩, i.2)
 
+/-- Slice along the leading axis of a multi-dimensional tensor. -/
+def slice0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (start : ℕ) {m : ℕ}
+    (h : start + m ≤ n := by omega) : Tensor (m :: s) :=
+  fun i => t (⟨start + i.1, by omega⟩, i.2)
+
+/-- Slice along the second axis of a multi-dimensional tensor. -/
+def slice1 {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (start : ℕ) {p : ℕ}
+    (h : start + p ≤ m := by omega) : Tensor (n :: p :: s) :=
+  fun i => t (i.1, ⟨start + i.2.1, by omega⟩, i.2.2)
+
+/-- Face `k` along the second axis of a multi-dimensional tensor. -/
+@[implicit_reducible] def face1 {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (k : Fin m) :
+    Tensor (n :: s) :=
+  fun i => t (i.1, k, i.2)
+
 /-- One entry of a vector, `t[k]`. -/
 def get {n : ℕ} (t : Tensor [n]) (k : ℕ) (h : k < n := by omega) : ℝ :=
   t (⟨k, h⟩, ())
+
+/-- Last entry of a non-empty vector, `t[-1]`. -/
+def last {n : ℕ} (t : Tensor [n + 1]) : ℝ :=
+  t (Fin.last n, ())
 
 /-- Concatenation of two vectors, `jnp.concatenate([a, b])`: `a`'s entries, then `b`'s. -/
 def append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) : Tensor [n + m] :=

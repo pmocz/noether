@@ -8,8 +8,9 @@ weaker statement than a proof for all n, and Noether never blurs the two.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Union
 
 import jax
 import numpy as np
@@ -18,6 +19,57 @@ from jax import export as jax_export
 from .errors import SpecError
 from .ir.core import BOOL, INT, REAL, Type
 from .ir.shapes import DimOp, DimVar, parse_dim
+
+#: A parameter spec: either a single tensor spec or a (possibly nested) dict of them.
+SpecTree = Union["ArraySpec", dict[str, "SpecTree"]]
+
+
+def is_spec_leaf(x: Any) -> bool:
+    return isinstance(x, ArraySpec)
+
+
+def _path_suffix(path) -> str:
+    parts = []
+    for entry in path:
+        key = getattr(entry, "key", getattr(entry, "idx", str(entry)))
+        parts.append(str(key))
+    return "_".join(parts)
+
+
+def flatten_specs(specs: Mapping[str, SpecTree]) -> dict[str, ArraySpec]:
+    """Flatten a parameter spec map (which may hold dicts of specs) into one entry per tensor
+    leaf, in the exact order ``jax.make_jaxpr`` assigns to its ``invars``."""
+    out: dict[str, ArraySpec] = {}
+    for pname, spec in specs.items():
+        if isinstance(spec, ArraySpec):
+            out[pname] = spec
+            continue
+        leaves, _ = jax.tree_util.tree_flatten_with_path(spec, is_leaf=is_spec_leaf)
+        for path, leaf in leaves:
+            if not isinstance(leaf, ArraySpec):
+                raise SpecError(
+                    f"leaf {pname}.{_path_suffix(path)} is {leaf!r}, not an ArraySpec"
+                )
+            flat_name = f"{pname}_{_path_suffix(path)}" if path else pname
+            while flat_name in out:
+                flat_name += "_"
+            out[flat_name] = leaf
+    return out
+
+
+def flatten_witness(
+    witness: Mapping[str, Any], specs: Mapping[str, SpecTree] | None = None
+) -> dict[str, Any]:
+    """Flatten any dict-valued entries in a witness map to match ``flatten_specs`` names."""
+    out: dict[str, Any] = {}
+    for k, v in witness.items():
+        if isinstance(v, Mapping):
+            leaves, _ = jax.tree_util.tree_flatten_with_path(v)
+            for path, leaf in leaves:
+                out[f"{k}_{_path_suffix(path)}"] = leaf
+        else:
+            out[k] = v
+    return out
 
 
 @dataclass(frozen=True)
@@ -79,12 +131,12 @@ Bool = _SpecFactory(BOOL, "Bool")
 _NP_DTYPE = {REAL: np.float32, INT: np.int32, BOOL: np.bool_}
 
 
-def to_jax_avals(specs: dict[str, ArraySpec]) -> dict[str, Any]:
-    """Turn declared specs into ``ShapeDtypeStruct``s, allocating one JAX
-    symbolic dimension per distinct symbolic name so that shared names really
+def to_jax_avals(specs: Mapping[str, SpecTree]) -> dict[str, Any]:
+    """Turn declared specs (plain or dict-structured PyTrees) into ``ShapeDtypeStruct``s,
+    allocating one JAX symbolic dimension per distinct symbolic name so that shared names really
     do denote a shared size."""
     names: list[str] = []
-    for spec in specs.values():
+    for spec in flatten_specs(specs).values():
         for n in spec.symbolic_names:
             if n not in names:
                 names.append(n)
@@ -93,11 +145,14 @@ def to_jax_avals(specs: dict[str, ArraySpec]) -> dict[str, Any]:
         dims = jax_export.symbolic_shape(", ".join(names))
         env = dict(zip(names, dims))
 
-    out = {}
-    for key, spec in specs.items():
+    def to_aval(spec: ArraySpec):
         shape = tuple(_resolve(d, env) for d in spec.shape)
-        out[key] = jax.ShapeDtypeStruct(shape, _np_dtype(spec.dtype))
-    return out
+        return jax.ShapeDtypeStruct(shape, _np_dtype(spec.dtype))
+
+    return {
+        key: jax.tree_util.tree_map(to_aval, spec, is_leaf=is_spec_leaf)
+        for key, spec in specs.items()
+    }
 
 
 def _np_dtype(dtype: str):
@@ -125,17 +180,25 @@ def _resolve(dim, env):
     )
 
 
-def coerce_spec(value: Any, *, where: str = "") -> ArraySpec:
+def coerce_spec(value: Any, *, where: str = "") -> SpecTree:
     """Accept the shorthands people reach for when declaring shapes externally.
 
     ``"n"`` and ``("m", "n")`` and ``128`` and ``()`` all mean the obvious
-    thing, so a caller annotating somebody else's function does not have to
-    import ``Real`` at all::
+    thing, and a dict ``{"rho": ("nx", "ny"), "P": ("nx", "ny")}`` declares a
+    dict-valued PyTree parameter::
 
         nth.prove(advect, ..., shapes={"u": "n", "c": ()})
+        nth.prove(step, ..., shapes={"W": {"rho": ("nx", "ny"), "P": ("nx", "ny")}, "dt": ()})
     """
     if isinstance(value, ArraySpec):
         return value
+    if isinstance(value, Mapping):
+        if not value:
+            raise SpecError(f"empty dict shape spec{f' for {where}' if where else ''}")
+        return {
+            str(k): coerce_spec(v, where=f"{where}.{k}" if where else str(k))
+            for k, v in value.items()
+        }
     at = f" for {where}" if where else ""
     if value is None or value == ():
         return ArraySpec(REAL, ())
@@ -148,11 +211,11 @@ def coerce_spec(value: Any, *, where: str = "") -> ArraySpec:
     raise SpecError(
         f"cannot read a shape{at} from {value!r}. Use a symbolic name "
         '("n"), a tuple of them (("m", "n")), an int for a fixed size, '
-        "() for a scalar, or a Real[...] spec."
+        "() for a scalar, a dict of shapes, or a Real[...] spec."
     )
 
 
-def specs_from_shapes(fn, shapes: dict[str, Any]) -> dict[str, ArraySpec]:
+def specs_from_shapes(fn, shapes: dict[str, Any]) -> dict[str, SpecTree]:
     """Build the full spec map for ``fn`` from a ``shapes`` declaration.
 
     Every parameter must be accounted for; a missing one is an error rather

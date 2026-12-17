@@ -30,10 +30,13 @@ from .core import (
     Lit,
     Prim,
     Proj,
+    Root,
     Scan,
     Tup,
     Type,
     Var,
+    While,
+    tuple_type,
 )
 from .idiom import match_roll
 from .registry import lookup
@@ -467,7 +470,7 @@ def _roll_params(shift: int, axis: int, rank: int) -> dict | None:
     """The `roll` op's parameters, or None for an axis Lean has no shift for."""
     if rank == 1 and axis == 0:
         return {"shift": shift, "axis": 0}
-    if rank >= 2 and axis in (0, 1):
+    if rank >= 2 and 0 <= axis < min(rank, 4):
         return {"shift": shift, "axis": axis, "rank": rank}
     return None
 
@@ -477,8 +480,8 @@ def _lower_roll(ctx, eqn, args):
     params = _roll_params(int(eqn.params["shift"]), int(eqn.params["axis"]), args[0].ty.rank)
     if params is None:
         raise UnsupportedPrimitive(
-            "noether_roll on a third or later axis",
-            hint="Tensor.roll0 and Tensor.roll1 shift along the first two axes only",
+            f"noether_roll on axis {eqn.params['axis']} of a rank-{args[0].ty.rank} array",
+            hint="Tensor.roll0..roll3 shift along the first four axes",
         )
     return ctx.prim("roll", args, **params)
 
@@ -527,12 +530,67 @@ def _lower_concat(ctx, eqn, args):
 def _lower_slice(ctx, eqn, args):
     _require_all_axes(eqn, args, "slice")
     strides = eqn.params["strides"] or (1,) * args[0].ty.rank
+    start = from_jax_shape(eqn.params["start_indices"])
+    limit = from_jax_shape(eqn.params["limit_indices"])
+    shape = args[0].ty.shape
+    changed = [i for i, (lo, hi, d) in enumerate(zip(start, limit, shape)) if lo != 0 or hi != d]
+    axis = changed[0] if len(changed) == 1 else (0 if len(shape) == 1 else None)
     return ctx.prim(
         "slice",
         args,
-        start=from_jax_shape(eqn.params["start_indices"]),
-        limit=from_jax_shape(eqn.params["limit_indices"]),
+        start=start,
+        limit=limit,
         stride=tuple(int(s) for s in strides),
+        axis=axis,
+    )
+
+
+@handler("gather")
+def _lower_gather(ctx, eqn, args):
+    """JAX lowers symbolic-shape slices like ``F[1:]``, ``F[:-1]``, ``Fx[1:, :]`` to a
+    ``gather`` with a constant start index along one axis. Lower that back to ``slice``."""
+    x, idx = args
+    dnums = eqn.params["dimension_numbers"]
+    collapsed = tuple(dnums.collapsed_slice_dims)
+    smap = tuple(dnums.start_index_map)
+    sizes = from_jax_shape(eqn.params["slice_sizes"])
+    if len(smap) != 1 or collapsed:
+        raise UnsupportedPrimitive(
+            "gather (general indexing)",
+            hint="only constant-start single-axis slices (such as F[1:] or Fx[1:, :]) are modelled",
+        )
+    held = _bound_value(ctx, idx)
+    if isinstance(held, Prim) and held.op == "replicate" and isinstance(held.args[0], Lit):
+        start_val = int(held.args[0].value)
+    elif isinstance(held, Lit):
+        start_val = int(held.value)
+    else:
+        raise UnsupportedPrimitive(
+            "gather at a dynamic index",
+            hint="only constant-start slices are modelled",
+        )
+    axis = int(smap[0])
+    shape = x.ty.shape
+    if start_val < 0:
+        raise UnsupportedPrimitive("gather with negative start index")
+    from .shapes import dim_add
+
+    starts = tuple(start_val if i == axis else 0 for i in range(len(shape)))
+    limits = tuple(
+        dim_add(start_val, sizes[i]) if i == axis else sizes[i]
+        for i in range(len(shape))
+    )
+    return Prim(
+        "slice",
+        (x,),
+        {
+            "start": starts,
+            "limit": limits,
+            "stride": (1,) * len(shape),
+            "axis": axis,
+            "size": sizes[axis],
+        },
+        type_of(eqn.outvars[0].aval),
     )
 
 
@@ -541,6 +599,25 @@ def _lower_dynamic_slice(ctx, eqn, args):
     """``lax.dynamic_slice`` at starts known when tracing: a static slice. JAX clamps each start
     into ``[0, dim - size]``, so a window past the end shifts back to overlap the one before."""
     x, *starts = args
+    sizes = eqn.params["slice_sizes"]
+    # Symbolic 1D indexing `F[0]` or `F[-1]` lowers to `select(k < 0, k, k + dim)` as start.
+    if len(starts) == 1 and x.ty.rank == 1 and sizes == (1,):
+        s_val = _bound_value(ctx, starts[0])
+        if isinstance(s_val, Prim) and s_val.op == "select":
+            pred, on_false, _on_true = (_bound_value(ctx, a) for a in s_val.args)
+            if (
+                isinstance(pred, Prim)
+                and pred.op == "lt"
+                and isinstance(on_false, Lit)
+                and isinstance(pred.args[0], Lit)
+                and isinstance(pred.args[1], Lit)
+                and pred.args[1].value == 0
+            ):
+                k = int(pred.args[0].value)
+                if k >= 0:
+                    return ctx.prim("get", [x], index=k)
+                if k == -1:
+                    return ctx.prim("last", [x])
     if not all(isinstance(s, Lit) for s in starts):
         raise UnsupportedPrimitive(
             "dynamic_slice at a start computed while the kernel runs",
@@ -548,7 +625,6 @@ def _lower_dynamic_slice(ctx, eqn, args):
             "jax.disable_jit() a lax.scan unrolls and its counter becomes one",
         )
     dims = eqn.invars[0].aval.shape
-    sizes = eqn.params["slice_sizes"]
     lo = [min(max(int(s.value), 0), int(d) - int(z)) for s, d, z in zip(starts, dims, sizes)]
     where = _axis_map(eqn.invars[0].aval, x)
     start = tuple(a for a, w in zip(lo, where) if w is not None)
@@ -610,14 +686,20 @@ def _lower_reduce(ctx, eqn, args):
     rank = args[0].ty.rank
     if not axes:
         return args[0]  # a reduction over unit axes only: each output is its single input
-    if sorted(axes) != list(range(rank)):
-        raise UnsupportedPrimitive(
-            f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",
-            hint="only full reductions to a scalar are modelled; Lean's "
-            "Tensor.sum reduces every axis. Reduce the whole array, or "
-            "restructure the kernel to be rank-1.",
-        )
-    return ctx.prim(_REDUCE[eqn.primitive.name], args, axes=axes)
+    if sorted(axes) == list(range(rank)):
+        return ctx.prim(_REDUCE[eqn.primitive.name], args, axes=axes)
+    # Leading-axis prefix sum: `jnp.sum(E, axis=0)` on `(g, nx, ny)` or
+    # `jnp.sum(I, axis=(0, 1))` on `(g, d, nx, ny)` chains `Tensor.sum0`.
+    if eqn.primitive.name == "reduce_sum" and list(axes) == list(range(len(axes))):
+        cur = args[0]
+        for _ in axes:
+            cur = ctx.bind(ctx.prim("sum0", (cur,)))
+        return cur
+    raise UnsupportedPrimitive(
+        f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",
+        hint="only full reductions to a scalar and leading-axis sums (axis=0, axis=(0,1), ...) "
+        "are modelled",
+    )
 
 
 @handler("dot_general")
@@ -684,6 +766,7 @@ def _lower_dot(ctx, eqn, args):
     "jit",
     "closed_call",
     "core_call",
+    "eval_jaxpr",
     "custom_jvp_call",
     "custom_vjp_call",
     "custom_vjp_call_jaxpr",
@@ -818,12 +901,72 @@ def _lower_scan(ctx, eqn, args):
             hint="Noether models carry-only scans; return the accumulated "
             "state instead of stacking per-step outputs",
         )
-    ty = type_of(eqn.outvars[0].aval) if num_carry == 1 else Type("tuple", ())
+    ty = type_of(eqn.outvars[0].aval) if num_carry == 1 else Type("tuple", (), tuple(type_of(ov.aval) for ov in eqn.outvars))
     scan = Scan(body, consts, init, xs, length, num_carry, ty)
     if num_carry == 1:
         return scan
     v = ctx.bind(scan, "carry")
-    return [Proj(v, i, type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+    return [Proj(v, i, type_of(ov.aval), num_carry) for i, ov in enumerate(eqn.outvars)]
+
+
+@handler("while")
+def _lower_while(ctx, eqn, args):
+    p = eqn.params
+    cond_nconsts = int(p["cond_nconsts"])
+    body_nconsts = int(p["body_nconsts"])
+    cond = lower_closed_jaxpr(p["cond_jaxpr"], _lean_name(f"{ctx.name}_cond"))
+    body = lower_closed_jaxpr(p["body_jaxpr"], _lean_name(f"{ctx.name}_body"))
+    ctx.subfuncs.extend([cond, *cond.subfuncs, body, *body.subfuncs])
+
+    cond_consts = tuple(args[:cond_nconsts])
+    body_consts = tuple(args[cond_nconsts : cond_nconsts + body_nconsts])
+    init = tuple(args[cond_nconsts + body_nconsts :])
+    num_carry = len(init)
+    ty = (
+        type_of(eqn.outvars[0].aval)
+        if num_carry == 1
+        else Type("tuple", (), tuple(type_of(ov.aval) for ov in eqn.outvars))
+    )
+    wl = While(cond, body, cond_consts, body_consts, init, num_carry, ty)
+    if num_carry == 1:
+        return wl
+    v = ctx.bind(wl, "carry")
+    return [Proj(v, i, type_of(ov.aval), num_carry) for i, ov in enumerate(eqn.outvars)]
+
+
+@handler("call_hi_primitive")
+def _lower_hi_primitive(ctx, eqn, args):
+    prim = eqn.params.get("_prim")
+    if prim is not None and type(prim).__name__ == "CustomRoot":
+        import jax
+
+        f_consts, x0, solve_consts, _tangent_consts = jax.tree_util.tree_unflatten(
+            prim.in_tree, args
+        )
+        params = tuple(jax.tree_util.tree_leaves(f_consts))
+        init = tuple(jax.tree_util.tree_leaves(x0))
+        solve_args = tuple(jax.tree_util.tree_leaves(solve_consts)) + init
+        n_out = len(eqn.outvars)
+        ty = (
+            erased_type_of(eqn.outvars[0].aval)
+            if n_out == 1
+            else Type("tuple", (), tuple(erased_type_of(ov.aval) for ov in eqn.outvars))
+        )
+        root = Root(
+            params=params,
+            init=init,
+            ty=ty,
+            solve_jaxpr=prim.solve_jaxpr,
+            solve_args=solve_args,
+        )
+        if n_out == 1:
+            return root
+        v = ctx.bind(root, "root")
+        return [Proj(v, i, erased_type_of(ov.aval), n_out) for i, ov in enumerate(eqn.outvars)]
+    raise UnsupportedPrimitive(
+        f"call_hi_primitive ({type(prim).__name__})",
+        source=ctx.source or ctx.name,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -905,15 +1048,18 @@ def lower_closed_jaxpr(
 
     params: list[Var] = []
     for i, iv in enumerate(jaxpr.invars):
-        stem = (
+        raw = (
             param_names[i]
-            if param_names is not None and i < len(param_names)
+            if param_names is not None and i < len(param_names) and param_names[i]
             else f"x{i}"
         )
+        pname = _lean_name(raw)
+        while pname in ctx.taken:
+            pname = f"{pname}_{i}"
         # A sub-function's parameters take the types its caller's arguments were lowered at,
         # unit axes dropped or not; a kernel's take the declared shapes.
         ty = param_types[i] if param_types is not None else type_of(iv.aval)
-        v = Var(_lean_name(stem), ty)
+        v = Var(pname, ty)
         params.append(v)
         env[iv] = v
         ctx.taken.add(v.name)
@@ -922,7 +1068,7 @@ def lower_closed_jaxpr(
 
     results = [read(o) for o in jaxpr.outvars]
     result: Expr = (
-        results[0] if len(results) == 1 else Tup(tuple(results), Type("tuple", ()))
+        results[0] if len(results) == 1 else Tup(tuple(results), tuple_type(results))
     )
     dim_vars = sorted(set().union(*[p.ty.vars() for p in params]) if params else set())
     idioms = list(ctx.idioms)

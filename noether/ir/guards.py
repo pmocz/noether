@@ -11,17 +11,17 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .core import Expr, Prim, Scan, Var, free_vars, subst, walk
+from .core import Expr, Prim, Scan, Var, While, free_vars, subst, walk
 from .inline import inline
 from .registry import Guard, lookup
 
 
 @dataclass(frozen=True)
 class Loop:
-    """A scan whose every step reaches a guarded operation. ``binders`` stand for the body's
-    per-step arguments (the carry, then the ``xs`` rows) at that step."""
+    """A scan or while_loop whose every step reaches a guarded operation. ``binders`` stand for
+    the body's per-step arguments (the carry, then the ``xs`` rows for a scan) at that step."""
 
-    scan: Scan
+    scan: Scan | While
     binders: tuple[Var, ...]
 
 
@@ -34,7 +34,10 @@ class Site:
 
     def describe(self) -> str:
         text = self.guard.describe(self.op)
-        return f"{text} at every step of a scan" if self.loops else text
+        if not self.loops:
+            return text
+        kind = "while_loop" if isinstance(self.loops[0].scan, While) else "scan"
+        return f"{text} at every step of a {kind}"
 
     @property
     def key(self) -> str:
@@ -56,6 +59,8 @@ def _sites(root: Expr, fresh: list[int]) -> Iterator[Site]:
                 yield Site(node.args[guard.argno], guard, node.op)
         elif isinstance(node, Scan):
             yield from _lift(node, fresh)
+        elif isinstance(node, While):
+            yield from _lift_while(node, fresh)
 
 
 def _lift(scan: Scan, fresh: list[int]) -> Iterator[Site]:
@@ -76,3 +81,23 @@ def _lift(scan: Scan, fresh: list[int]) -> Iterator[Site]:
         used = free_vars(arg).union(*(free_vars(lp.scan) for lp in inner))
         loops = ((Loop(scan, tuple(binders)),) if used & names else ()) + inner
         yield Site(arg, site.guard, site.op, loops)
+
+
+def _lift_while(wl: While, fresh: list[int]) -> Iterator[Site]:
+    """The cond and body's guarded sites, restated for every iteration ``k : ℕ``."""
+    for sub, consts in ((wl.cond, wl.cond_consts), (wl.body, wl.body_consts)):
+        nc = len(consts)
+        env: dict[str, Expr] = {p.name: c for p, c in zip(sub.params[:nc], consts)}
+        binders = []
+        for p in sub.params[nc:]:
+            v = Var(f"w{fresh[0]}", p.ty)
+            fresh[0] += 1
+            env[p.name] = v
+            binders.append(v)
+        names = {v.name for v in binders}
+        for site in _sites(inline(sub, expand_calls=True), fresh):
+            arg = subst(site.arg, env)
+            inner = tuple(Loop(subst(lp.scan, env), lp.binders) for lp in site.loops)
+            used = free_vars(arg).union(*(free_vars(lp.scan) for lp in inner))
+            loops = ((Loop(wl, tuple(binders)),) if used & names else ()) + inner
+            yield Site(arg, site.guard, site.op, loops)

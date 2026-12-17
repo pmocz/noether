@@ -119,12 +119,20 @@ macro "noether_positive" : tactic =>
 macro "noether_pos" : tactic =>
   `(tactic| first | (noether_nonneg; done) | (noether_positive; done))
 
-/-- Lift a one-step property through a `Noether.iterate` / `Noether.scan` loop. -/
+/-- Lift a one-step property through a `Noether.iterate` / `Noether.scan` / `Noether.whileLoop` loop. -/
 macro "noether_loop" : tactic =>
   `(tactic|
     (simp only [noether_simp]
      first
        | (apply Noether.iterate_preserves
+          intro c
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done))
+       | (apply Noether.whileLoop_preserves
+          intro c
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done))
+       | (apply Noether.whileLoop_preserves_fst
           intro c
           first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
                 | (noether_spec_simp; done))
@@ -137,6 +145,11 @@ macro "noether_loop" : tactic =>
           first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
                 | (noether_spec_simp; done)
                 -- a sign kept by every step, the step one a called kernel proved
+                | (intro h; noether_pos; done))
+       | (apply Noether.whileLoop_invariant
+          intro c
+          first | (simp [noether_simp]; done) | (simp [noether_simp]; ring1; done)
+                | (noether_spec_simp; done)
                 | (intro h; noether_pos; done))))
 
 /-- A clamped ratio's step times the jump it scales, when the jump is the denominator negated. -/

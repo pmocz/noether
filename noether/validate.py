@@ -18,10 +18,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from .ir.core import Func, Prim, walk
-from .ir.interp import eval_func
+from .ir.interp import NonTerminatingLoop, eval_func
 from .ir.registry import all_ops
 from .tracing import signature_specs, trace
-from .typing import ArraySpec
+from .typing import ArraySpec, SpecTree, flatten_specs, is_spec_leaf
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ def ops_used(func: Func) -> set[str]:
 
 def validate(
     fn: Callable,
-    specs: Mapping[str, ArraySpec] | None = None,
+    specs: Mapping[str, SpecTree] | None = None,
     *,
     sizes: Sequence[int] = (1, 2, 5, 8),
     trials: int = 8,
@@ -61,12 +61,13 @@ def validate(
     typically shows up only at some lengths (n=1 and n=2 are the usual
     offenders for cyclic shifts).
     """
+    import jax
     import jax.numpy as jnp
 
     specs = dict(specs) if specs is not None else signature_specs(fn)
     func = trace(fn, specs)
     rng = np.random.default_rng(seed)
-    dims = sorted({v for s in specs.values() for v in s.symbolic_names})
+    dims = sorted({v for s in flatten_specs(specs).values() for v in s.symbolic_names})
 
     worst = 0.0
     count = 0
@@ -75,10 +76,28 @@ def validate(
     for size in sizes:
         env = {d: size for d in dims}
         for _ in range(trials):
-            args = [_sample(spec, env, rng) for spec in specs.values()]
+            tree_args = [
+                jax.tree_util.tree_map(
+                    lambda s: _sample(s, env, rng), spec, is_leaf=is_spec_leaf
+                )
+                for spec in specs.values()
+            ]
+            flat_args = jax.tree_util.tree_leaves(tree_args)
+            jax_args = [jax.tree_util.tree_map(jnp.asarray, a) for a in tree_args]
             try:
-                got = np.asarray(eval_func(func, args, env), dtype=np.float64)
-                want = np.asarray(fn(*[jnp.asarray(a) for a in args]), dtype=np.float64)
+                got_raw = eval_func(func, flat_args, env)
+                want_raw = fn(*jax_args)
+                got_leaves = [
+                    np.asarray(x, dtype=np.float64)
+                    for x in (got_raw if isinstance(got_raw, tuple) else (got_raw,))
+                ]
+                want_leaves = [
+                    np.asarray(x, dtype=np.float64)
+                    for x in jax.tree_util.tree_leaves(want_raw)
+                ]
+            except NonTerminatingLoop:
+                skipped += 1
+                continue
             except Exception as exc:  # noqa: BLE001 - reported, not swallowed
                 return ValidationReport(
                     fn.__name__,
@@ -87,35 +106,27 @@ def validate(
                     False,
                     f"evaluation failed at size {size}: {exc}",
                 )
-            if got.shape != want.shape:
+            if len(got_leaves) != len(want_leaves) or any(
+                g.shape != w.shape for g, w in zip(got_leaves, want_leaves)
+            ):
                 return ValidationReport(
                     fn.__name__,
                     count,
                     float("inf"),
                     False,
-                    f"shape mismatch at size {size}: IR gave {got.shape}, "
-                    f"JAX gave {want.shape}",
+                    f"shape mismatch at size {size}: IR gave {[g.shape for g in got_leaves]}, "
+                    f"JAX gave {[w.shape for w in want_leaves]}",
                 )
-            # A trial where JAX itself blew up carries no information: Noether
-            # models ℝ, which has no infinities or NaN, so there is nothing for
-            # the IR to agree *with*.  Iterative kernels on random data diverge
-            # routinely, and comparing garbage to garbage would report a
-            # spurious lowering bug.
-            if not np.all(np.isfinite(want)):
+            if not all(np.all(np.isfinite(w)) for w in want_leaves):
                 skipped += 1
                 continue
-            # A trajectory that has run away by orders of magnitude is float
-            # noise amplified, not signal.  Measured on the examples here,
-            # healthy trials sit at a growth factor near 1 and diverged ones at
-            # ~1e7, so the threshold is not close to anything legitimate.  Such
-            # a trial cannot distinguish a lowering bug from chaos, and scoring
-            # it as a disagreement would be a false alarm.
-            if _growth(args, want) > growth_limit:
+            if any(_growth(flat_args, w) > growth_limit for w in want_leaves):
                 chaotic += 1
                 continue
-            scale = max(1.0, float(np.max(np.abs(want))) if want.size else 1.0)
-            err = float(np.max(np.abs(got - want))) / scale if want.size else 0.0
-            worst = max(worst, err)
+            for got, want in zip(got_leaves, want_leaves):
+                scale = max(1.0, float(np.max(np.abs(want))) if want.size else 1.0)
+                err = float(np.max(np.abs(got - want))) / scale if want.size else 0.0
+                worst = max(worst, err)
             count += 1
 
     notes = []

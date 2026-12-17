@@ -425,11 +425,23 @@ register(
 
 
 def _render_slice(args, params) -> str:
-    lo, hi = params["start"][0], params["limit"][0]
-    if isinstance(lo, int) and isinstance(hi, int):
-        # A numeric length is spelled out: inside `a * replicate c` Lean has no other source.
-        return f"(Tensor.slice {args[0]} {lo} (m := {hi - lo}))"
-    return f"(Tensor.slice {args[0]} {lo})"
+    starts, limits = params["start"], params["limit"]
+    rank = len(starts)
+    if rank == 1:
+        lo, hi = starts[0], limits[0]
+        m = _dim_lean(params["size"] if "size" in params else dim_sub(hi, lo))
+        return f"(Tensor.slice {args[0]} {_dim_lean(lo)} (m := {m}))"
+    # Find the single axis that is actually sliced (start != 0 or limit != full dim).
+    axis = params.get("axis")
+    if axis is None:
+        raise ShapeError(f"multi-axis slice on rank-{rank} array is not supported")
+    lo, hi = starts[axis], limits[axis]
+    size = _dim_lean(params["size"] if "size" in params else dim_sub(hi, lo))
+    if axis == 0:
+        return f"(Tensor.slice0 {args[0]} {_dim_lean(lo)} (m := {size}))"
+    if axis == 1:
+        return f"(Tensor.slice1 {args[0]} {_dim_lean(lo)} (p := {size}))"
+    raise ShapeError(f"slice along axis {axis} of a rank-{rank} array is not supported")
 
 
 def _slice_shape(tys, params) -> Type:
@@ -445,7 +457,7 @@ register(
         "slice",
         "structural",
         _slice_shape,
-        lambda x, *, start, limit, stride: x[
+        lambda x, *, start, limit, stride, axis=None, size=None: x[
             tuple(slice(a, b, c) for a, b, c in zip(start, limit, stride))
         ],
         lambda args, params: _render_slice(args, params),
@@ -469,6 +481,17 @@ register(
     )
 )
 
+register(
+    OpDef(
+        "last",
+        "structural",
+        _get_shape,
+        lambda x: np.asarray(x)[-1],
+        lambda args, params: f"(Tensor.last {args[0]})",
+        note="last entry of a non-empty 1D vector, t[-1]",
+    )
+)
+
 
 def _squeeze_shape(tys, params) -> Type:
     axes = set(params["dimensions"])
@@ -483,6 +506,25 @@ register(
         _squeeze_shape,
         lambda x, *, dimensions: np.squeeze(x, axis=tuple(dimensions)),
         lambda args, params: f"(Tensor.squeeze {args[0]})",
+    )
+)
+
+
+def _sum0_shape(tys, params) -> Type:
+    (t,) = tys
+    if t.rank < 2:
+        raise ShapeError(f"sum0 requires rank >= 2, got {t}")
+    return Type(t.dtype, t.shape[1:])
+
+
+register(
+    OpDef(
+        "sum0",
+        "reduce",
+        _sum0_shape,
+        lambda x: np.sum(x, axis=0),
+        lambda args, params: f"(Tensor.sum0 {args[0]})",
+        note="leading-axis sum: reduces (n, ...) to (...), with (t.sum0).sum = t.sum",
     )
 )
 

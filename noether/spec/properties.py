@@ -20,7 +20,7 @@ import jax
 import jax.numpy as jnp
 
 from ..errors import SpecError
-from ..typing import ArraySpec, Real
+from ..typing import ArraySpec, Real, SpecTree
 from . import prop as P
 from .trace import Obligation, build_obligation, opaque
 
@@ -106,21 +106,48 @@ class Property:
             name, description or self.describe(), with_assumptions, specs, source=source, **kwargs
         )
 
-    def _check_arg(self, name: str, specs: Mapping[str, ArraySpec]) -> str:
+    def _check_arg(self, name: str | None, specs: Mapping[str, SpecTree]) -> str:
         if name is None:
-            arrays = [k for k, s in specs.items() if s.shape]
+            arrays = [
+                k for k, s in specs.items()
+                if isinstance(s, ArraySpec) and s.shape
+            ]
             if len(arrays) != 1:
                 raise SpecError(
                     f"{self.key}: which argument? the kernel has array "
                     f"arguments {arrays}; pass e.g. {self.key}(..., of='u')"
                 )
             return arrays[0]
+        if "." in name:
+            self._lookup_path(name, specs)
+            return name
         if name not in specs:
             raise SpecError(
                 f"{self.key}: {name!r} is not a parameter of the kernel "
                 f"(parameters: {list(specs)})"
             )
         return name
+
+    def _lookup_path(self, path: str, mapping: Mapping[str, Any]) -> Any:
+        cur: Any = mapping
+        for part in path.split("."):
+            if not isinstance(cur, Mapping) or part not in cur:
+                raise SpecError(
+                    f"{self.key}: {path!r} not found (missing key {part!r})"
+                )
+            cur = cur[part]
+        return cur
+
+    def _extract_out(self, out: Any, arg: str) -> Any:
+        """Select the matching field from a dict-returning kernel when ``arg`` is a dotted path."""
+        if "." not in arg or not isinstance(out, Mapping):
+            return out
+        cur = out
+        for part in arg.split(".")[1:]:
+            if not isinstance(cur, Mapping) or part not in cur:
+                return out
+            cur = cur[part]
+        return cur
 
 
 # --------------------------------------------------------------------------
@@ -144,11 +171,13 @@ class Conserves(Property):
 
     def obligations(self, fn, specs, source):
         arg = self._check_arg(self.of, specs)
-        name = f"{fn.__name__}_conserves_{arg}"
+        name = f"{fn.__name__}_conserves_{arg.replace('.', '_')}"
 
         def build(**kw):
             out = self._apply(fn, specs, kw)
-            return [], P.eq(self.reduce(out), self.reduce(kw[arg]))
+            inp = self._lookup_path(arg, kw) if "." in arg else kw[arg]
+            res = self._extract_out(out, arg)
+            return [], P.eq(self.reduce(res), self.reduce(inp))
 
         return [
             self._obligation(

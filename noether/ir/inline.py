@@ -9,7 +9,7 @@ traced values back to expressions.
 from __future__ import annotations
 
 from ..errors import NoetherError
-from .core import Call, Const, Expr, Func, Lit, Prim, Proj, Scan, Tup, Var, subst
+from .core import Call, Const, Expr, Func, Lit, Prim, Proj, Root, Scan, Tup, Var, While, subst
 
 
 def inline(func: Func, *, expand_calls: bool = False) -> Expr:
@@ -44,7 +44,7 @@ def _go(e: Expr, env: dict[str, Expr], expand_calls: bool) -> Expr:
     if isinstance(e, Tup):
         return Tup(tuple(_go(a, env, expand_calls) for a in e.elts), e.ty)
     if isinstance(e, Proj):
-        return Proj(_go(e.src, env, expand_calls), e.index, e.ty)
+        return Proj(_go(e.src, env, expand_calls), e.index, e.ty, e.arity)
     if isinstance(e, Scan):
         return Scan(
             e.body,
@@ -54,5 +54,23 @@ def _go(e: Expr, env: dict[str, Expr], expand_calls: bool) -> Expr:
             e.length,
             e.num_carry,
             e.ty,
+        )
+    if isinstance(e, While):
+        return While(
+            e.cond,
+            e.body,
+            tuple(_go(a, env, expand_calls) for a in e.cond_consts),
+            tuple(_go(a, env, expand_calls) for a in e.body_consts),
+            tuple(_go(a, env, expand_calls) for a in e.init),
+            e.num_carry,
+            e.ty,
+        )
+    if isinstance(e, Root):
+        return Root(
+            tuple(_go(a, env, expand_calls) for a in e.params),
+            tuple(_go(a, env, expand_calls) for a in e.init),
+            e.ty,
+            e.solve_jaxpr,
+            tuple(_go(a, env, expand_calls) for a in e.solve_args),
         )
     raise NoetherError(f"cannot inline {type(e).__name__}")

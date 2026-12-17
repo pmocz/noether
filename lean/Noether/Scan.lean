@@ -82,4 +82,47 @@ theorem scan_preserves {α : Type} {g : C → α} {f : C → X → C}
   | zero => intro _; rfl
   | succ m ih => intro xs; rw [scan, hstep, ih]
 
+/-! ## Adaptive while loops (`lax.while_loop`)
+
+We do not prove termination: `whileSteps cond body init` is an opaque step count `ℕ`, and
+`whileLoop cond body init` is `iterate body (whileSteps cond body init) init`. Every one-step
+invariant and conservation law therefore lifts to the whole loop by induction, with no
+termination proof and no extra axioms. -/
+
+/-- Opaque step count of a `lax.while_loop`. -/
+opaque whileSteps (cond : C → Bool) (body : C → C) (init : C) : ℕ
+
+/-- `lax.while_loop` modelled as `iterate` for an opaque number of steps. -/
+def whileLoop (cond : C → Bool) (body : C → C) (init : C) : C :=
+  iterate body (whileSteps cond body init) init
+
+/-- **While-loop invariance.**  If `P` survives one step, it survives the whole `while_loop`. -/
+theorem whileLoop_invariant {P : C → Prop} {cond : C → Bool} {body : C → C}
+    (hstep : ∀ c, P c → P (body c)) {init : C} (h₀ : P init) :
+    P (whileLoop cond body init) :=
+  iterate_invariant hstep h₀ (whileSteps cond body init)
+
+/-- A quantity preserved by one step is preserved by the whole `while_loop`. -/
+theorem whileLoop_preserves {α : Type} {g : C → α} {cond : C → Bool} {body : C → C}
+    (hstep : ∀ c, g (body c) = g c) (init : C) :
+    g (whileLoop cond body init) = g init :=
+  iterate_preserves hstep init (whileSteps cond body init)
+
+/-- First-component specialization of `whileLoop_preserves`, for a carry `(state, t)`. -/
+theorem whileLoop_preserves_fst {C₁ C₂ α : Type} {g : C₁ → α}
+    {cond : C₁ × C₂ → Bool} {body : C₁ × C₂ → C₁ × C₂}
+    (hstep : ∀ c, g (body c).1 = g c.1) (init₁ : C₁) (init₂ : C₂) :
+    g (whileLoop cond body (init₁, init₂)).1 = g init₁ :=
+  whileLoop_preserves (g := fun c => g c.1) hstep (init₁, init₂)
+
+/-! ## Opaque implicit solves (`lax.custom_root`)
+
+`customRoot params init` is an opaque value of the same type as `init`, deterministic in its
+parameters and initial guess. A theorem proved about a kernel containing `customRoot` holds for
+**every** possible solver output — including an unconverged iterative solve (such as
+early-stopped GMRES or CG). -/
+
+/-- Opaque root returned by `lax.custom_root`. -/
+opaque customRoot {α β : Type} (_params : β) (init : α) : α := init
+
 end Noether

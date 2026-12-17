@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 
 from .errors import NoetherError
-from .ir.core import Expr, Lit, Var, walk
+from .ir.core import Expr, Lit, Var, While, walk
 from .ir.guards import Site, sites
 from .ir.inline import inline
 from .ir.interp import eval_expr, eval_func
@@ -43,7 +43,7 @@ from .spec.prop import (
     Prop,
 )
 from .spec.trace import Obligation
-from .typing import ArraySpec
+from .typing import ArraySpec, flatten_witness
 
 #: Values every scalar or array entry is sometimes drawn from: equalities such as ``eps = 0``
 #: are met by these, never by a continuous draw.
@@ -103,7 +103,8 @@ def search(
 
     tried = 0
     try:
-        for given in explicit:
+        for raw_given in explicit:
+            given = flatten_witness(raw_given)
             dims = {d: int(given[d]) for d in dim_names if d in given}
             for d in dim_names:
                 dims.setdefault(d, 2)
@@ -333,6 +334,23 @@ def _site_holds(site: Site, env, dims) -> bool:
         return _guard_holds(site.arg, site.guard.kind, env, dims)
     loop, inner = site.loops[0], Site(site.arg, site.guard, site.op, site.loops[1:])
     scan = loop.scan
+    if isinstance(scan, While):
+        c_consts = [_value(a, env, dims) for a in scan.cond_consts]
+        b_consts = [_value(a, env, dims) for a in scan.body_consts]
+        carry = [_value(a, env, dims) for a in scan.init]
+        for _ in range(32):
+            step = dict(zip((v.name for v in loop.binders), carry))
+            if not _site_holds(inner, {**env, **step}, dims):
+                return False
+            try:
+                keep = bool(np.asarray(eval_func(scan.cond, [*c_consts, *carry], dims)).item())
+                if not keep:
+                    break
+                out = eval_func(scan.body, [*b_consts, *carry], dims)
+            except (KeyError, NoetherError) as exc:
+                raise _Unknown(f"cannot run {scan.body.name}: {exc}") from exc
+            carry = list(out) if isinstance(out, tuple) else [out]
+        return True
     consts = [_value(a, env, dims) for a in scan.consts]
     carry = [_value(a, env, dims) for a in scan.init]
     xs = [np.asarray(_value(a, env, dims)) for a in scan.xs]

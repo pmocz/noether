@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from ..errors import NoetherError
-from .core import Call, Const, Expr, Func, Lit, Prim, Proj, Scan, Tup, Var
+from .core import Call, Const, Expr, Func, Lit, Prim, Proj, Root, Scan, Tup, Var, While
 from .registry import lookup
 from .shapes import eval_dim
 
@@ -55,7 +55,52 @@ def eval_expr(e: Expr, env: dict[str, Any], dims: Mapping[str, int]) -> Any:
         return opdef.impl(*vals, **params)
     if isinstance(e, Scan):
         return _eval_scan(e, env, dims)
+    if isinstance(e, While):
+        return _eval_while(e, env, dims)
+    if isinstance(e, Root):
+        return _eval_root(e, env, dims)
     raise NoetherError(f"cannot interpret {type(e).__name__}")
+
+
+class NonTerminatingLoop(NoetherError):
+    """Raised when a ``while_loop`` exceeds the validation step cap on random inputs."""
+
+
+def _eval_while(e: While, env, dims, max_steps: int = 10000):
+    cond_consts = [eval_expr(a, env, dims) for a in e.cond_consts]
+    body_consts = [eval_expr(a, env, dims) for a in e.body_consts]
+    carry = [eval_expr(a, env, dims) for a in e.init]
+    for _ in range(max_steps):
+        keep = bool(np.asarray(eval_func(e.cond, [*cond_consts, *carry], dims)).item())
+        if not keep:
+            return carry[0] if len(carry) == 1 else tuple(carry)
+        out = eval_func(e.body, [*body_consts, *carry], dims)
+        carry = list(out) if isinstance(out, tuple) else [out]
+    raise NonTerminatingLoop(
+        f"while_loop did not terminate within {max_steps} steps during validation"
+    )
+
+
+def _eval_root(e: Root, env, dims):
+    if e.solve_jaxpr is None:
+        raise NoetherError("cannot interpret opaque custom_root without solve_jaxpr")
+    import jax
+    import jax.numpy as jnp
+
+    raw_vals = [eval_expr(a, env, dims) for a in e.solve_args]
+    jaxpr = e.solve_jaxpr.jaxpr if hasattr(e.solve_jaxpr, "jaxpr") else e.solve_jaxpr
+    consts = e.solve_jaxpr.consts if hasattr(e.solve_jaxpr, "consts") else []
+    try:
+        vals = [jnp.asarray(v) for v in raw_vals]
+        outs = [np.asarray(x, dtype=np.float64) for x in jax.core.eval_jaxpr(jaxpr, consts, *vals)]
+        return outs[0] if len(outs) == 1 else tuple(outs)
+    except Exception:
+        # Symbolic-shape solve_jaxpr (e.g. containing jnp.roll at symbolic n): fall back to
+        # lowering solve_jaxpr through Noether's own IR interpreter.
+        from .from_jaxpr import lower_closed_jaxpr
+
+        sub = lower_closed_jaxpr(e.solve_jaxpr, "_custom_root_solve")
+        return eval_func(sub, raw_vals, dims)
 
 
 def _eval_scan(e: Scan, env, dims):

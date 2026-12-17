@@ -49,6 +49,10 @@ after `replicate` is made explicit, so it fires constantly. -/
     (t * (replicate c : Tensor s)).sum = t.sum * c := by
   simp [sum, Finset.sum_mul]
 
+@[noether_simp] theorem sum_div_replicate (t : Tensor s) (c : ℝ) :
+    (t / (replicate c : Tensor s)).sum = t.sum / c := by
+  simp [sum, div_eq_mul_inv, Finset.sum_mul]
+
 @[noether_simp] theorem sum_replicate (c : ℝ) :
     (replicate c : Tensor s).sum = (Fintype.card (Idx s) : ℝ) * c := by
   simp [sum, Finset.sum_const, nsmul_eq_mul]
@@ -95,11 +99,147 @@ tensor at a shifted index, and two shifts in either order meet at the same term.
     (t.roll1 k).sum = t.sum :=
   Equiv.sum_comp ((Equiv.refl _).prodCongr ((rollPerm m k).prodCongr (Equiv.refl _))) t
 
+@[noether_simp] theorem sum_roll2 {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: p :: s)) (k : ℤ) :
+    (t.roll2 k).sum = t.sum :=
+  Equiv.sum_comp
+    ((Equiv.refl _).prodCongr
+      ((Equiv.refl _).prodCongr ((rollPerm p k).prodCongr (Equiv.refl _))))
+    t
+
+@[noether_simp] theorem sum_roll3 {n m p q : ℕ} {s : Shape}
+    (t : Tensor (n :: m :: p :: q :: s)) (k : ℤ) :
+    (t.roll3 k).sum = t.sum :=
+  Equiv.sum_comp
+    ((Equiv.refl _).prodCongr
+      ((Equiv.refl _).prodCongr
+        ((Equiv.refl _).prodCongr ((rollPerm q k).prodCongr (Equiv.refl _)))))
+    t
+
 @[noether_equiv] theorem roll0_apply {n : ℕ} {s : Shape} (t : Tensor (n :: s)) (k : ℤ)
     (i : Fin n × Idx s) : t.roll0 k i = t (rollPerm n k i.1, i.2) := rfl
 
 @[noether_equiv] theorem roll1_apply {n m : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (k : ℤ)
     (i : Fin n × Fin m × Idx s) : t.roll1 k i = t (i.1, rollPerm m k i.2.1, i.2.2) := rfl
+
+@[noether_equiv] theorem roll2_apply {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: p :: s))
+    (k : ℤ) (i : Fin n × Fin m × Fin p × Idx s) :
+    t.roll2 k i = t (i.1, i.2.1, rollPerm p k i.2.2.1, i.2.2.2) := rfl
+
+@[noether_equiv] theorem roll3_apply {n m p q : ℕ} {s : Shape}
+    (t : Tensor (n :: m :: p :: q :: s)) (k : ℤ) (i : Fin n × Fin m × Fin p × Fin q × Idx s) :
+    t.roll3 k i = t (i.1, i.2.1, i.2.2.1, rollPerm q k i.2.2.2.1, i.2.2.2.2) := rfl
+
+/-! ## Leading-axis sum (`sum0`) -/
+
+/-- Summing the remaining axes after summing the leading axis gives the total sum.
+This is what makes multigroup radiation-gas energy conservation telescope automatically. -/
+@[noether_simp] theorem sum_sum0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) :
+    (t.sum0).sum = t.sum := by
+  show (∑ i : Idx s, ∑ k : Fin n, t (k, i)) = ∑ p : Fin n × Idx s, t p
+  rw [Finset.sum_comm, ← Fintype.sum_prod_type']
+
+@[noether_simp] theorem sum0_add {n : ℕ} {s : Shape} (a b : Tensor (n :: s)) :
+    (a + b).sum0 = a.sum0 + b.sum0 := by
+  ext i; simp [sum0, Finset.sum_add_distrib]
+
+@[noether_simp] theorem sum0_sub {n : ℕ} {s : Shape} (a b : Tensor (n :: s)) :
+    (a - b).sum0 = a.sum0 - b.sum0 := by
+  ext i; simp [sum0, Finset.sum_sub_distrib]
+
+@[noether_simp] theorem sum0_neg {n : ℕ} {s : Shape} (a : Tensor (n :: s)) :
+    (-a).sum0 = -a.sum0 := by
+  ext i; simp [sum0]
+
+@[noether_simp] theorem sum0_map_neg {n : ℕ} {s : Shape} (a : Tensor (n :: s)) :
+    (map (fun x => -x) a).sum0 = -a.sum0 := by
+  ext i; simp [sum0, map]
+
+@[noether_simp] theorem sum0_replicate_mul {n : ℕ} {s : Shape} (c : ℝ) (t : Tensor (n :: s)) :
+    ((replicate c : Tensor (n :: s)) * t).sum0 = replicate c * t.sum0 := by
+  ext i; simp [sum0, Finset.mul_sum]
+
+@[noether_simp] theorem sum0_mul_replicate {n : ℕ} {s : Shape} (c : ℝ) (t : Tensor (n :: s)) :
+    (t * (replicate c : Tensor (n :: s))).sum0 = t.sum0 * replicate c := by
+  ext i; simp [sum0, Finset.sum_mul]
+
+/-! ## Finite-volume boundary telescoping (`slice`, `slice0`, `slice1`)
+
+On a non-periodic mesh with `n + 1` faces, the sum of cell flux differences `F[1:] - F[:-1]`
+telescopes to the difference of the two boundary faces `F[n] - F[0]`. -/
+
+private theorem fin_sum_sub_succ {n : ℕ} (f : Fin (n + 1) → ℝ) :
+    (∑ i : Fin n, (f i.succ - f i.castSucc)) = f (Fin.last n) - f 0 := by
+  induction n with
+  | zero => simp
+  | succ m ih =>
+    rw [Fin.sum_univ_castSucc]
+    have h := ih (fun i => f i.castSucc)
+    simp only [Fin.castSucc_succ, Fin.castSucc_zero] at h
+    rw [h, Fin.succ_last]
+    ring
+
+@[noether_simp] theorem get_zero {n : ℕ} (t : Tensor [n + 1]) :
+    t.get 0 = t (0, ()) := rfl
+
+@[noether_simp] theorem last_def {n : ℕ} (t : Tensor [n + 1]) :
+    t.last = t (Fin.last n, ()) := rfl
+
+@[noether_simp] theorem sum_slice_diff {n : ℕ} (F : Tensor [n + 1]) :
+    (Tensor.slice F 1 (m := n)).sum - (Tensor.slice F 0 (m := n)).sum =
+      F (Fin.last n, ()) - F (0, ()) := by
+  rw [← sum_sub]
+  show (∑ p : Fin n × Unit, (Tensor.slice F 1 (m := n) - Tensor.slice F 0 (m := n)) p) = _
+  rw [Fintype.sum_prod_type]
+  simp only [Fintype.sum_unique]
+  have heq : (∑ k : Fin n, (Tensor.slice F 1 (m := n) - Tensor.slice F 0 (m := n)) (k, ())) =
+      ∑ k : Fin n, (F (k.succ, ()) - F (k.castSucc, ())) := by
+    refine Finset.sum_congr rfl fun k _ => ?_
+    simp only [sub_apply, slice]
+    have h1 : (⟨1 + k.1, by omega⟩ : Fin (n + 1)) = k.succ := Fin.ext (by simp [Fin.succ]; omega)
+    have h0 : (⟨0 + k.1, by omega⟩ : Fin (n + 1)) = k.castSucc := Fin.ext (by simp)
+    rw [h1, h0]
+  rw [heq]
+  exact fin_sum_sub_succ (fun k => F (k, ()))
+
+@[noether_simp] theorem sum_slice0_diff {n : ℕ} {s : Shape} (F : Tensor ((n + 1) :: s)) :
+    (Tensor.slice0 F 1 (m := n)).sum - (Tensor.slice0 F 0 (m := n)).sum =
+      (F.row (Fin.last n)).sum - (F.row 0).sum := by
+  rw [← sum_sub]
+  show (∑ p : Fin n × Idx s, (Tensor.slice0 F 1 (m := n) - Tensor.slice0 F 0 (m := n)) p) =
+    (∑ r : Idx s, F (Fin.last n, r)) - ∑ r : Idx s, F (0, r)
+  rw [Fintype.sum_prod_type, Finset.sum_comm, ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun r _ => ?_
+  have heq : (∑ k : Fin n, (Tensor.slice0 F 1 (m := n) - Tensor.slice0 F 0 (m := n)) (k, r)) =
+      ∑ k : Fin n, (F (k.succ, r) - F (k.castSucc, r)) := by
+    refine Finset.sum_congr rfl fun k _ => ?_
+    simp only [sub_apply, slice0]
+    have h1 : (⟨1 + k.1, by omega⟩ : Fin (n + 1)) = k.succ := Fin.ext (by simp [Fin.succ]; omega)
+    have h0 : (⟨0 + k.1, by omega⟩ : Fin (n + 1)) = k.castSucc := Fin.ext (by simp)
+    rw [h1, h0]
+  rw [heq]
+  exact fin_sum_sub_succ (fun k => F (k, r))
+
+@[noether_simp] theorem sum_slice1_diff {n m : ℕ} {s : Shape} (F : Tensor (n :: (m + 1) :: s)) :
+    (Tensor.slice1 F 1 (p := m)).sum - (Tensor.slice1 F 0 (p := m)).sum =
+      (F.face1 (Fin.last m)).sum - (F.face1 0).sum := by
+  rw [← sum_sub]
+  show (∑ p : Fin n × Fin m × Idx s,
+      (Tensor.slice1 F 1 (p := m) - Tensor.slice1 F 0 (p := m)) p) =
+    (∑ q : Fin n × Idx s, F (q.1, Fin.last m, q.2)) - ∑ q : Fin n × Idx s, F (q.1, 0, q.2)
+  rw [Fintype.sum_prod_type, Fintype.sum_prod_type, Fintype.sum_prod_type,
+      ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [Fintype.sum_prod_type, Finset.sum_comm, ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun r _ => ?_
+  have heq : (∑ k : Fin m, (Tensor.slice1 F 1 (p := m) - Tensor.slice1 F 0 (p := m)) (i, k, r)) =
+      ∑ k : Fin m, (F (i, k.succ, r) - F (i, k.castSucc, r)) := by
+    refine Finset.sum_congr rfl fun k _ => ?_
+    simp only [sub_apply, slice1]
+    have h1 : (⟨1 + k.1, by omega⟩ : Fin (m + 1)) = k.succ := Fin.ext (by simp [Fin.succ]; omega)
+    have h0 : (⟨0 + k.1, by omega⟩ : Fin (m + 1)) = k.castSucc := Fin.ext (by simp)
+    rw [h1, h0]
+  rw [heq]
+  exact fin_sum_sub_succ (fun k => F (i, k, r))
 
 /-! ## `roll` commutes with the pointwise algebra
 

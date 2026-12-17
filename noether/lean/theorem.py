@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..errors import NoetherError
-from ..ir.core import Expr, Var, subst
+from ..ir.core import Expr, Var, While, subst
 from ..ir.guards import Site, sites
 from ..spec.prop import (
     Accuracy,
@@ -33,7 +33,17 @@ from ..spec.prop import (
 )
 from ..spec.trace import Obligation
 from ..ir.from_jaxpr import _lean_name as lean_param
-from .emit import INDENT, binders, emit_def, emit_defs, emit_expr, inline, lean_type, scan_parts
+from .emit import (
+    INDENT,
+    binders,
+    emit_def,
+    emit_defs,
+    emit_expr,
+    inline,
+    lean_type,
+    scan_parts,
+    while_parts,
+)
 
 
 @dataclass(frozen=True)
@@ -200,11 +210,17 @@ def _site_pred(site: Site) -> str:
     quants = []
     for depth, loop in enumerate(site.loops):
         k = f"k{depth}"
-        parts = scan_parts(subst(loop.scan, env))
-        terms = (parts.state_before(k), *parts.inputs_at(k))
-        # A variable whose name is the Lean term it stands for, so emit_expr writes the term.
-        env.update({v.name: Var(t, v.ty) for v, t in zip(loop.binders, terms)})
-        quants.append(f"∀ {k} : Fin {parts.length},")
+        if isinstance(loop.scan, While):
+            wparts = while_parts(subst(loop.scan, env))
+            terms = wparts.carry_at(k)
+            env.update({v.name: Var(t, v.ty) for v, t in zip(loop.binders, terms)})
+            quants.append(f"∀ {k} : ℕ,")
+        else:
+            parts = scan_parts(subst(loop.scan, env))
+            terms = (parts.state_before(k), *parts.inputs_at(k))
+            # A variable whose name is the Lean term it stands for, so emit_expr writes the term.
+            env.update({v.name: Var(t, v.ty) for v, t in zip(loop.binders, terms)})
+            quants.append(f"∀ {k} : Fin {parts.length},")
     arg = subst(site.arg, env)
     term = emit_expr(arg)
     if arg.ty.rank > 0:

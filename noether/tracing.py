@@ -10,7 +10,7 @@ import jax
 from .errors import SpecError
 from .ir.core import Func
 from .ir.from_jaxpr import lower_closed_jaxpr
-from .typing import ArraySpec, to_jax_avals
+from .typing import ArraySpec, SpecTree, flatten_specs, to_jax_avals
 
 
 def signature_specs(fn: Callable) -> dict[str, ArraySpec]:
@@ -45,18 +45,19 @@ def source_of(fn: Callable) -> str:
 
 def trace(
     fn: Callable,
-    specs: Mapping[str, ArraySpec] | None = None,
+    specs: Mapping[str, SpecTree] | None = None,
     *,
     name: str | None = None,
 ) -> Func:
     """Trace ``fn`` at its declared shapes and lower the jaxpr to Noether IR."""
     specs = dict(specs) if specs is not None else signature_specs(fn)
     avals = to_jax_avals(specs)
+    flat = flatten_specs(specs)
     order = list(specs)
     closed = jax.make_jaxpr(fn)(*[avals[k] for k in order])
     return lower_closed_jaxpr(
         closed,
         name or fn.__name__,
-        param_names=order,
+        param_names=list(flat),
         source=source_of(fn),
     )

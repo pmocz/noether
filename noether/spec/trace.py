@@ -24,7 +24,7 @@ from ..errors import SpecError
 from ..ir.core import KERNEL_PREFIX, Expr, Func, Tup
 from ..ir.from_jaxpr import lower_closed_jaxpr
 from ..ir.inline import inline
-from ..typing import ArraySpec, to_jax_avals
+from ..typing import ArraySpec, SpecTree, flatten_specs, to_jax_avals
 from .prop import (
     Compare,
     Conj,
@@ -122,13 +122,14 @@ def build_obligation(
     name: str,
     property_name: str,
     builder: Builder,
-    specs: Mapping[str, ArraySpec],
+    specs: Mapping[str, SpecTree],
     *,
     source: str | None = None,
     note: str = "",
 ) -> Obligation:
     specs = dict(specs)
     avals = to_jax_avals(specs)
+    flat = flatten_specs(specs)
     order = list(specs)
     counter = itertools.count()
     captured: dict[str, Any] = {}
@@ -153,7 +154,7 @@ def build_obligation(
         return tuple(values)
 
     closed = jax.make_jaxpr(wrapper)(*[avals[k] for k in order])
-    func = lower_closed_jaxpr(closed, name, param_names=order, source=source)
+    func = lower_closed_jaxpr(closed, name, param_names=list(flat), source=source)
 
     slots = _result_slots(func)
     resolve = lambda v: _resolve(v, slots)
@@ -163,7 +164,7 @@ def build_obligation(
         func=func,
         hypotheses=tuple(_map_values(h, resolve) for h in captured["hyps"]),
         conclusion=_map_values(captured["concl"], resolve),
-        specs=specs,
+        specs=flat,
         source=source,
         note=note,
     )
