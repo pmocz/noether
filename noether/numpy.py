@@ -100,6 +100,7 @@ def _batch_via(impl, prim, batched_args, batch_dims, **params):
 roll_p = _define(
     "noether_roll", lambda x, *, shift, axis: jnp.roll(x, shift, axis=axis)
 )
+ad.deflinear(roll_p, lambda ct, *, shift, axis: (roll(ct, -shift, axis=axis),))
 
 
 def roll(x, shift: int, axis: int = 0):

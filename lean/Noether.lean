@@ -11,6 +11,10 @@ import Noether.Lemmas.Softmax
 import Noether.Lemmas.Step
 import Noether.Lemmas.Energy
 import Noether.Scan
+import Noether.Axis
+import Noether.Optics
+import Noether.Transfer
+import Noether.Stage
 import Noether.Tactic.Attr
 import Noether.Tactic.StepAttr
 import Noether.Tactic.Step

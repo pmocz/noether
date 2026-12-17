@@ -368,10 +368,13 @@ def _roll_impl(x, *, shift, axis=0, rank=1):
 
 
 def _roll_lean(args, params) -> str:
-    """`Tensor.roll` on a vector, `Tensor.roll0`/`roll1` along an axis of a grid."""
+    """`Tensor.roll` on a vector, `Tensor.roll0`..`roll3` on axes 0..3, `Tensor.rollAxis` on any axis."""
     if params.get("rank", 1) == 1:
         return f"(Tensor.roll {args[0]} ({params['shift']} : ℤ))"
-    return f"(Tensor.roll{params['axis']} {args[0]} ({params['shift']} : ℤ))"
+    axis = params["axis"]
+    if axis < 4:
+        return f"(Tensor.roll{axis} {args[0]} ({params['shift']} : ℤ))"
+    return f"(Tensor.rollAxis ⟨{axis}, by simp⟩ {args[0]} ({params['shift']} : ℤ))"
 
 
 register(
@@ -525,6 +528,107 @@ register(
         lambda x: np.sum(x, axis=0),
         lambda args, params: f"(Tensor.sum0 {args[0]})",
         note="leading-axis sum: reduces (n, ...) to (...), with (t.sum0).sum = t.sum",
+    )
+)
+
+
+def _sum_axis_shape(tys, params) -> Type:
+    (t,) = tys
+    ax = int(params["axis"])
+    if not (0 <= ax < t.rank) or t.rank < 2:
+        raise ShapeError(f"sum_axis[{ax}] invalid for {t}")
+    return Type(t.dtype, t.shape[:ax] + t.shape[ax + 1 :])
+
+
+register(
+    OpDef(
+        "sum_axis",
+        "reduce",
+        _sum_axis_shape,
+        lambda x, *, axis: np.sum(x, axis=axis),
+        lambda args, params: f"(Tensor.sumAxis ⟨{params['axis']}, by simp⟩ {args[0]})",
+        note="axis-polymorphic sum along any axis a, with (t.sumAxis a).sum = t.sum",
+    )
+)
+
+
+def _broadcast_axis_shape(tys, params) -> Type:
+    (t,) = tys
+    ax = int(params["axis"])
+    size = params["size"]
+    sh = list(t.shape)
+    sh.insert(ax, size)
+    return Type(t.dtype, tuple(sh))
+
+
+def _broadcast_axis_impl(x, *, axis, size):
+    arr = np.expand_dims(np.asarray(x), axis=axis)
+    sh = list(arr.shape)
+    sh[axis] = int(size)
+    return np.broadcast_to(arr, sh).copy()
+
+
+register(
+    OpDef(
+        "broadcast_axis",
+        "structural",
+        _broadcast_axis_shape,
+        _broadcast_axis_impl,
+        lambda args, params: f"(Tensor.broadcastAxis {params['axis']} {_dim_lean(params['size'])} {args[0]})",
+        note="insert a broadcast axis of length size at position axis",
+    )
+)
+
+
+def _batched_matmul_shape(tys, params) -> Type:
+    a, b = tys
+    if a.rank != 3 or b.rank != 3 or a.shape[0] != b.shape[0] or a.shape[2] != b.shape[1]:
+        raise ShapeError(f"batched_matmul shape mismatch: {a} @ {b}")
+    return Type(REAL, (a.shape[0], a.shape[1], b.shape[2]))
+
+
+def _batched_matvec_shape(tys, params) -> Type:
+    a, v = tys
+    if a.rank != 3 or v.rank != 2 or a.shape[0] != v.shape[0] or a.shape[2] != v.shape[1]:
+        raise ShapeError(f"batched_matvec shape mismatch: {a} @ {v}")
+    return Type(REAL, (a.shape[0], a.shape[1]))
+
+
+def _batched_dot_shape(tys, params) -> Type:
+    a, b = tys
+    if a.rank != 2 or b.rank != 2 or a.shape != b.shape:
+        raise ShapeError(f"batched_dot shape mismatch: {a} · {b}")
+    return Type(REAL, (a.shape[0],))
+
+
+register(
+    OpDef(
+        "batched_matmul",
+        "contract",
+        _batched_matmul_shape,
+        lambda a, b: np.matmul(a, b),
+        lambda args, params: f"(Tensor.batchedMatmul {args[0]} {args[1]})",
+        note="leading-axis batched matrix-matrix product via Tensor.vmap0₂",
+    )
+)
+register(
+    OpDef(
+        "batched_matvec",
+        "contract",
+        _batched_matvec_shape,
+        lambda a, v: np.einsum("bij,bj->bi", a, v),
+        lambda args, params: f"(Tensor.batchedMatvec {args[0]} {args[1]})",
+        note="leading-axis batched matrix-vector product via Tensor.vmap0₂",
+    )
+)
+register(
+    OpDef(
+        "batched_dot",
+        "contract",
+        _batched_dot_shape,
+        lambda a, b: np.sum(a * b, axis=-1),
+        lambda args, params: f"(Tensor.batchedDot {args[0]} {args[1]})",
+        note="leading-axis batched inner product",
     )
 )
 

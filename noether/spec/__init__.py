@@ -42,6 +42,14 @@ from .analysis import (
     SelfAdjoint,
     SummationByParts,
 )
+from .optics import (
+    AdjointCorrect,
+    Equivalent,
+    RematEquivalent,
+    Stage,
+    strang,
+    strang5,
+)
 from .structure import (
     Annihilates,
     ConsistentFlux,
@@ -58,13 +66,19 @@ from .trace import Obligation, build_obligation, opaque
 
 __all__ = [
     "Accurate",
+    "AdjointCorrect",
     "Bounded",
     "CorrectDerivative",
     "Dissipative",
+    "Equivalent",
     "InvariantRegion",
     "Monotone",
+    "RematEquivalent",
     "SelfAdjoint",
+    "Stage",
     "SummationByParts",
+    "strang",
+    "strang5",
     "Annihilates",
     "ConsistentFlux",
     "Distribution",

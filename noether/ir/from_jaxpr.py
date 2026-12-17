@@ -459,6 +459,31 @@ def _lower_broadcast(ctx, eqn, args):
             op = "rows" if out_pos[src[0]] == 1 else "cols"
             if x.ty.shape[0] == shape[out_pos[src[0]]]:
                 return ctx.prim(op, args, shape=shape, along=op)
+    # General axis-polymorphic broadcast_in_dim: insert each target axis not covered by
+    # broadcast_dimensions in ascending order via `broadcast_axis`.
+    bdims = tuple(int(d) for d in eqn.params["broadcast_dimensions"])
+    full = from_jax_shape(eqn.outvars[0].aval.shape)
+    out_pos_map: list[int | None] = []
+    for d in full:
+        unit = isinstance(d, int) and d == 1
+        out_pos_map.append(None if unit else len([p for p in out_pos_map if p is not None]))
+    kept_src = [
+        (w, out_pos_map[b])
+        for b, w in zip(bdims, _axis_map(eqn.invars[0].aval, x))
+        if w is not None and out_pos_map[b] is not None
+    ]
+    if (
+        len(kept_src) == x.ty.rank
+        and [s for s, _ in kept_src] == list(range(x.ty.rank))
+        and [t for _, t in kept_src] == sorted(t for _, t in kept_src)
+        and all(x.ty.shape[s] == shape[t] for s, t in kept_src)
+    ):
+        covered = {t for _, t in kept_src}
+        cur = x
+        for ax, dim_size in enumerate(shape):
+            if ax not in covered:
+                cur = ctx.bind(ctx.prim("broadcast_axis", (cur,), axis=ax, size=dim_size))
+        return cur
     raise UnsupportedPrimitive(
         "broadcast_in_dim (non-scalar)",
         hint=f"broadcasting {args[0].ty} to {Type(REAL, shape)} is not modelled; "
@@ -467,10 +492,10 @@ def _lower_broadcast(ctx, eqn, args):
 
 
 def _roll_params(shift: int, axis: int, rank: int) -> dict | None:
-    """The `roll` op's parameters, or None for an axis Lean has no shift for."""
+    """The `roll` op's parameters, or None if axis is out of bounds."""
     if rank == 1 and axis == 0:
         return {"shift": shift, "axis": 0}
-    if rank >= 2 and 0 <= axis < min(rank, 4):
+    if rank >= 2 and 0 <= axis < rank:
         return {"shift": shift, "axis": axis, "rank": rank}
     return None
 
@@ -695,10 +720,16 @@ def _lower_reduce(ctx, eqn, args):
         for _ in axes:
             cur = ctx.bind(ctx.prim("sum0", (cur,)))
         return cur
+    # Arbitrary-axis partial sum via `Tensor.sumAxis`, reducing highest axis first so
+    # earlier axis indices remain unchanged.
+    if eqn.primitive.name == "reduce_sum":
+        cur = args[0]
+        for ax in reversed(axes):
+            cur = ctx.bind(ctx.prim("sum_axis", (cur,), axis=ax))
+        return cur
     raise UnsupportedPrimitive(
         f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",
-        hint="only full reductions to a scalar and leading-axis sums (axis=0, axis=(0,1), ...) "
-        "are modelled",
+        hint="only full reductions to a scalar and partial sums are modelled",
     )
 
 
@@ -718,10 +749,16 @@ def _lower_dot(ctx, eqn, args):
     lc, rc = keep(lc, rc)
     lb, rb = keep(lb, rb)
     if lb or rb:
+        if lb == (0,) and rb == (0,):
+            if a.ty.rank == 3 and b.ty.rank == 3 and lc == (2,) and rc == (1,):
+                return ctx.prim("batched_matmul", args)
+            if a.ty.rank == 3 and b.ty.rank == 2 and lc == (2,) and rc == (1,):
+                return ctx.prim("batched_matvec", args)
+            if a.ty.rank == 2 and b.ty.rank == 2 and lc == (1,) and rc == (1,):
+                return ctx.prim("batched_dot", args)
         raise UnsupportedPrimitive(
-            "batched dot_general",
-            hint="batch dimensions are not modelled; vmap the proof obligation "
-            "instead, or express the contraction as matmul",
+            f"batched dot_general with batch {lb}x{rb} and contraction {lc}x{rc} on ranks ({a.ty.rank}, {b.ty.rank})",
+            hint="leading-axis batched dot, matvec, and matmul are modelled",
         )
     if a.ty.rank == 1 and b.ty.rank == 1 and lc == (0,) and rc == (0,):
         return ctx.prim("dot", args)
@@ -771,6 +808,7 @@ def _lower_dot(ctx, eqn, args):
     "custom_vjp_call",
     "custom_vjp_call_jaxpr",
     "remat",
+    "remat2",
     "checkpoint",
 )
 def _lower_call(ctx, eqn, args):
@@ -797,6 +835,8 @@ def _lower_call(ctx, eqn, args):
     # what makes generated statements readable and lemmas reusable.
     # A call with several results is inlined: a tuple-valued Lean def has no emitter, and
     # `jax.jvp` makes them of ordinary helpers (`jnp.where`'s returns value and tangent).
+    if len(eqn.outvars) == 0:
+        return []
     if len(eqn.outvars) != 1:
         env: dict[Any, Expr] = {}
         for i, (cv, cval) in enumerate(zip(inner.jaxpr.constvars, inner.consts)):

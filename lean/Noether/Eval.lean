@@ -1,4 +1,5 @@
 import Noether.Tensor
+import Noether.Axis
 import Mathlib.Tactic.NormNum
 import Mathlib.Algebra.BigOperators.Fin
 
@@ -105,10 +106,13 @@ macro "noether_eval" : tactic =>
   `(tactic|
     (try first | apply Tensor.ext | apply Tensor.Mask.ext
      try noether_enum
-     try simp only [Tensor.sum, Tensor.sum0, Tensor.prod, Tensor.mean, Tensor.dot, Tensor.matvec,
-       Tensor.matmul, Idx.sum_cons, Idx.sum_nil, Idx.prod_cons, Idx.prod_nil, Idx.card,
+     try simp only [Tensor.sum, Tensor.sum0, Tensor.sumAxis, Tensor.prod, Tensor.mean, Tensor.dot,
+       Tensor.matvec, Tensor.matmul, Tensor.batchedMatmul, Tensor.batchedMatvec, Tensor.batchedDot,
+       Tensor.vmap0, Tensor.vmap0₂, Idx.sum_cons, Idx.sum_nil, Idx.prod_cons, Idx.prod_nil, Idx.card,
        Fin.sum_univ_succ, Fin.sum_univ_zero, Fin.prod_univ_succ, Fin.prod_univ_zero]
-     try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, Tensor.roll2, Tensor.roll3, rollPerm,
+     try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, Tensor.roll2, Tensor.roll3, Tensor.rollAxis,
+       Tensor.onAxis, Tensor.broadcastAxis, Shape.removeAxis, Shape.insertAxis,
+       Idx.splitAxis, Idx.dropInserted, rollPerm,
        Tensor.slice, Tensor.slice0, Tensor.slice1, Tensor.get, Tensor.last, Tensor.append,
        Tensor.diff, Tensor.rows,
        Tensor.cols, Tensor.transpose, Tensor.select, Tensor.cmp₂, Tensor.replicate, Tensor.map,
