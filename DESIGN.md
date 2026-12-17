@@ -143,11 +143,17 @@ just a lookup table — users can add their own.
 | `KeepsConstraint(c)` | `c∘f = c`, or `c x = 0 → c (f x) = 0` |
 | `Annihilates(after=g)` | `f∘g = 0` |
 | `PartitionOfUnity` / `Distribution` | `Σ f(x) = 1`, and entries `≥ 0` |
+| `Bounded(lo, hi, given=)` | every entry of `f x` in `[lo, hi]` when `x` is in its box |
+| `InvariantRegion(region)` | `x ∈ R → f x ∈ R` |
+| `Monotone(in_=x)` | `x ≤ y → f x ≤ f y` pointwise |
+| `SelfAdjoint` / `Dissipative` | `⟨f u, v⟩ = ⟨u, f v⟩` / `⟨u, f u⟩ ≤ 0` |
+| `SummationByParts(adjoint=g)` | `⟨f u, v⟩ = -⟨u, g v⟩` |
+| `CorrectDerivative(of=g, wrt=x)` | `HasDerivAt g (f x) x` |
 | `ThermoConsistent`, `Accurate` | an EoS's Maxwell relations; a stencil's order |
 
-Planned: `Bounded(lo, hi)`, `Monotone(in_=x)` (`x ≤ y → f x ≤ f y` pointwise), `Commutes(g)`
-(`f∘g = g∘f`), `Symmetric` (`f(x)ᵀ = f(x)`), `Exact(on=polynomials(k))` (reproduces degree ≤ k
-exactly). A one-step invariant `P(x) → P(f x)` of a scan carry is a `Custom` or `Preserves`.
+Planned: `Commutes(g)` (`f∘g = g∘f`), `Symmetric` (`f(x)ᵀ = f(x)`), `Exact(on=polynomials(k))`
+(reproduces degree ≤ k exactly). A one-step invariant `P(x) → P(f x)` of a scan carry is a
+`Custom`, `Preserves` or `InvariantRegion`.
 
 The structural identities (`Invariant` to `Distribution`) take a kernel that returns a tuple
 and compare field by field, calling it inline, since Lean has no tuple-valued definition to
@@ -155,6 +161,21 @@ call. Their proofs are algebra on the kernel's definition. Two tactics were adde
 `softmax_sum_one`, a `noether_simp` lemma for normalised exponentials on a non-empty shape, and
 `noether_eq_hyps`, which takes a tensor equation among the hypotheses down to one index and
 lets `linarith` combine it with the goal.
+
+The analysis properties (`Bounded` to `CorrectDerivative`) brought two more. `noether_box`
+proves a bound, a sign or an order entry by entry: it goes down to one index, instantiates each
+`∀ j` hypothesis at every point the goal reads, rolled neighbours included, adds the range of
+each `sigmoid`, `tanh` and `exp`, and lets `nlinarith` multiply a weight's sign into a
+neighbour's bound. Interval arithmetic would not do: it loses that `u - c (u - roll u)` is a
+convex combination. `noether_energy` proves the sum-of-products identities and inequalities. It
+rewrites each product to `c * Σ (u * roll v k)`, moving every shift to the right factor with
+`Σ (roll a k) b = Σ a (roll b (-k))`, which is summation by parts on a periodic grid. An identity
+is then `ring`; an inequality is `nlinarith`, given `Σ u (roll u k) ≤ Σ u²` for each cross
+term. Both work on one-dimensional periodic grids: `roll0` and `roll1` have no
+summation-by-parts lemma yet.
+
+`noether_step` also proves a subject written out inline, as a field of a tuple-returning
+kernel is: with no `let`s to walk forward, it applies the specs backwards, one per operation.
 
 `Conserves` and `Preserves` alone cover most of what a PDE person wants.
 

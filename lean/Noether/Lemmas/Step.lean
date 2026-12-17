@@ -24,8 +24,11 @@ variable {s : Shape} {n : ℕ}
 
 theorem Pos.of_forall {t : Tensor s} (h : ∀ i, 0 < t i) : Pos t := by unfold Pos; exact h
 
-private theorem nonneg_iff {t : Tensor s} : Nonneg t ↔ ∀ i, 0 ≤ t i := by unfold Nonneg; rfl
-private theorem pos_iff {t : Tensor s} : Pos t ↔ ∀ i, 0 < t i := by unfold Pos; rfl
+theorem Nonneg.iff_forall {t : Tensor s} : Nonneg t ↔ ∀ i, 0 ≤ t i := by unfold Nonneg; rfl
+theorem Pos.iff_forall {t : Tensor s} : Pos t ↔ ∀ i, 0 < t i := by unfold Pos; rfl
+
+private theorem nonneg_iff {t : Tensor s} : Nonneg t ↔ ∀ i, 0 ≤ t i := Nonneg.iff_forall
+private theorem pos_iff {t : Tensor s} : Pos t ↔ ∀ i, 0 < t i := Pos.iff_forall
 
 /-! ## Tensors: the lemmas `noether_nonneg` and `noether_positive` already use -/
 

@@ -7,6 +7,7 @@ import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 import Noether.Tactic.Attr
 import Noether.Tensor
+import Noether.Lemmas.Activation
 
 /-!
 # `noether_deriv`
@@ -165,7 +166,11 @@ macro "noether_deriv_close" : tactic =>
        | (field_simp; done)
        | (field_simp; ring1; done)
        | (norm_num; done)
-       | (field_simp; ring_nf; done)))
+       | (field_simp; ring_nf; done)
+       -- a logistic written as `1 / (1 + exp (-x))` against one built as `exp x / (1 + exp x)`
+       | (simp only [Noether.sigmoid, Real.exp_neg]
+          field_simp
+          ring_nf; done)))
 
 /-- Prove `HasDerivAt (fun t => e t) d t` for a generated rank-0 kernel. -/
 macro "noether_deriv" : tactic =>

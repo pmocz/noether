@@ -37,6 +37,13 @@ from .ir.registry import all_ops
 from .report import Ledger, Result, Status, ledger_from, render
 from .spec import (
     Accurate,
+    Bounded,
+    CorrectDerivative,
+    Dissipative,
+    InvariantRegion,
+    Monotone,
+    SelfAdjoint,
+    SummationByParts,
     Annihilates,
     ConsistentFlux,
     Distribution,
@@ -95,6 +102,13 @@ def supported_ops() -> list[str]:
 
 __all__ = [
     "Accurate",
+    "Bounded",
+    "CorrectDerivative",
+    "Dissipative",
+    "InvariantRegion",
+    "Monotone",
+    "SelfAdjoint",
+    "SummationByParts",
     "Annihilates",
     "ConsistentFlux",
     "Distribution",

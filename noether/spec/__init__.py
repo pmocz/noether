@@ -33,6 +33,15 @@ from .properties import (
     reverse,
     shift,
 )
+from .analysis import (
+    Bounded,
+    CorrectDerivative,
+    Dissipative,
+    InvariantRegion,
+    Monotone,
+    SelfAdjoint,
+    SummationByParts,
+)
 from .structure import (
     Annihilates,
     ConsistentFlux,
@@ -49,6 +58,13 @@ from .trace import Obligation, build_obligation, opaque
 
 __all__ = [
     "Accurate",
+    "Bounded",
+    "CorrectDerivative",
+    "Dissipative",
+    "InvariantRegion",
+    "Monotone",
+    "SelfAdjoint",
+    "SummationByParts",
     "Annihilates",
     "ConsistentFlux",
     "Distribution",

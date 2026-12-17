@@ -162,12 +162,6 @@ elab "noether_step" : tactic => withMainContext do
   unless st.predicates.contains pred do
     throwError "noether_step: no @[noether_step] spec concludes `{pred}`"
   let some subj := subject? tgt | throwError "noether_step: the goal has no subject"
-  let some kernel := subj.getAppFn.constName?
-    | throwError "noether_step: the goal's subject is not a kernel applied to arguments"
-  evalTactic (← `(tactic| delta $(mkIdent kernel):ident))
-  let unfolded ← instantiateMVars (← getMainTarget)
-  unless (subject? unfolded).any (·.isLet) do
-    throwError "noether_step: `{kernel}` does not unfold to a chain of lets"
   -- `assume=` states a sign elementwise, `∀ i, rho i > 0`; the specs ask for `Pos rho`
   let hyps ← withMainContext do
     return (← getLCtx).foldl (init := #[]) fun acc d =>
@@ -180,6 +174,26 @@ elab "noether_step" : tactic => withMainContext do
           let t ← inferType prf
           if (← findLocalDeclWithType? t).isNone then addFact `h_sign t prf
         catch _ => pure ()
+  -- A subject written out inline, as a field of a kernel that returns a tuple is, has no `let`s
+  -- to walk: prove it backwards instead, one spec per operation, as deep as it is.
+  let backward : TacticM Unit := withMainContext do
+    let g ← getMainGoal
+    unless ← discharge g 12 do
+      throwError "noether_step: no spec chain proves{indentExpr (← g.getType)}"
+    replaceMainGoal []
+  let s ← saveState
+  let unfolded? ← match subj.getAppFn.constName? with
+    | none => pure none
+    | some kernel =>
+      try
+        evalTactic (← `(tactic| delta $(mkIdent kernel):ident))
+        let u ← instantiateMVars (← getMainTarget)
+        pure (if (subject? u).any (·.isLet) then some u else none)
+      catch _ => pure none
+  if unfolded?.isNone then
+    s.restore
+    backward
+    return
   let before ← withMainContext do return (← getLCtx).getFVarIds
   evalTactic (← `(tactic| extract_lets))
   -- `clearValue` reintroduces every later local with a new id, so find the next `let` afresh

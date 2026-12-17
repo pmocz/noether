@@ -208,6 +208,13 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `Annihilates(after=g, into=..., from_=...)` | `f(g(a)) = 0` for every `a` — a divergence of a curl |
 | `PartitionOfUnity()` | `sum(f(x)) = 1` — interpolation weights |
 | `Distribution()` | every entry `≥ 0` and `sum(f(x)) = 1` — softmax, Boltzmann weights |
+| `Bounded(lo=, hi=, given={x: (lo, hi)})` | every output entry in `[lo, hi]` when the inputs are in theirs — upwind under CFL, a clip, a sigmoid gate |
+| `InvariantRegion(region=, of=...)` | `x ∈ R → f(x) ∈ R` — density and energy stay positive |
+| `Monotone(in_=x)` | `x ≤ y → f(x) ≤ f(y)` entry by entry — the upwind step; a centred one is not |
+| `SelfAdjoint(of=u)` | `Σ f(u) v = Σ u f(v)` — the centred second difference |
+| `Dissipative(of=u)` | `Σ u f(u) ≤ 0` — a diffusion operator never adds energy `Σ u²` |
+| `SummationByParts(of=u, adjoint=g)` | `Σ f(u) v = -Σ u g(v)` — forward and backward differences |
+| `CorrectDerivative(of=g, wrt=x)` | the kernel is `dg/dx` — a hand-coded flux Jacobian or stiffness |
 | `Custom(build=...)` | anything the above cannot say |
 
 The structural properties accept a kernel that returns several fields as a tuple, as a Riemann
@@ -377,8 +384,8 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **67 properties**
-across 56 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **80 properties**
+across 72 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
@@ -386,14 +393,16 @@ in `examples/accuracy/`, a leapfrog that conserves the true energy in
 a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`,
 a NumPy upwind step with an outflow boundary in `examples/numpy/`, and forward Euler on a
 decay source, claimed positive for every step size, in `examples/positivity/`, and a control
-beside each structural identity in `examples/structure/`. A verifier that
+beside each structural identity in `examples/structure/` and each property in
+`examples/analysis/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
 Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
 `Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. The
 structural identities, from `Invariant` to `Distribution`, are exercised by
-`examples/structure/`, each with a claim that must fail beside it. `Accurate` is exercised by
+`examples/structure/`, each with a claim that must fail beside it, and the analysis properties,
+from `Bounded` to `CorrectDerivative`, by `examples/analysis/`. `Accurate` is exercised by
 `examples/accuracy/`. Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
 
@@ -434,7 +443,9 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     softmax, attention, LoRA, GroupNorm), numpy/ (kernels written with NumPy),
                     positivity/ (signs through exponentials, quotients and square roots),
                     structure/ (invariance, homogeneity, round trips, reversibility, consistent
-                    fluxes, steady states, kept constraints, partitions of unity)
+                    fluxes, steady states, kept constraints, partitions of unity),
+                    analysis/ (bounds, invariant regions, monotone steps, self-adjoint,
+                    dissipative and summation-by-parts operators, hand-coded derivatives)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the

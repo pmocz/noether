@@ -2,6 +2,7 @@ import Noether.Lemmas.Sum
 import Noether.Lemmas.Positivity
 import Noether.Scan
 import Noether.Tactic.Step
+import Noether.Lemmas.Energy
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Positivity
@@ -172,6 +173,150 @@ elab "noether_specialize" : tactic => withMainContext do
       let g ← g.assert `h_at t pf
       let (_, g) ← g.intro1P
       return [g]
+
+open Lean Elab Tactic Meta in
+/-- The arguments `x` of every application `t x` in `e` with `t` a tensor: the points at which
+`e` reads a tensor, rolled indices such as `(rollPerm n 1 i.1, i.2)` included. -/
+partial def readPoints (e : Expr) (acc : Array Expr) : MetaM (Array Expr) := do
+  match e with
+  | .app f a =>
+    let acc ← readPoints a (← readPoints f acc)
+    if a.hasLooseBVars || acc.contains a then return acc
+    let isTensor ← (do
+        let t ← inferType f
+        return t.isAppOf ``Noether.Tensor || (← whnfR t).isAppOf ``Noether.Tensor) <|> pure false
+    return if isTensor then acc.push a else acc
+  | .mdata _ b => readPoints b acc
+  | _ => return acc
+
+open Lean Elab Tactic Meta in
+/-- For each hypothesis `h : ∀ j, P j` and each point at which the goal reads a tensor, add `h`
+at that point. `noether_specialize` uses the index locals only; a stencil reads its neighbours
+at rolled indices, which a bound on every entry must reach too. -/
+elab "noether_specialize_reads" : tactic => withMainContext do
+  let pts ← readPoints (← instantiateMVars (← getMainTarget)) #[]
+  let mut facts : Array (Expr × Expr) := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    let .forallE _ dom body _ := ty | continue
+    unless body.hasLooseBVars && (← isProp ty) do continue
+    for p in pts do
+      if ← isDefEq (← inferType p) dom then
+        let pf := mkApp d.toExpr p
+        facts := facts.push (pf, ← inferType pf)
+  for (pf, t) in facts do
+    liftMetaTactic fun g => do
+      let (_, g) ← (← g.assert `h_at t pf).intro1P
+      return [g]
+
+open Lean Elab Tactic Meta in
+/-- Every application of the constant `c` to one argument free of bound variables, in `e`. -/
+partial def unaryArgs (c : Name) (e : Expr) (acc : Array Expr) : Array Expr :=
+  let acc :=
+    if e.isAppOfArity c 1 && !e.hasLooseBVars && !acc.contains e.appArg! then acc.push e.appArg!
+    else acc
+  match e with
+  | .app f a => unaryArgs c a (unaryArgs c f acc)
+  | .mdata _ b => unaryArgs c b acc
+  | _ => acc
+
+open Lean Elab Tactic Meta in
+/-- The range of each saturating function in the goal: `0 < σ x < 1`, `-1 < tanh x < 1` and
+`0 < exp x`, as hypotheses `nlinarith` can use. -/
+elab "noether_range_facts" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let table : List (Name × List Name) :=
+    [(``Noether.sigmoid, [``Noether.sigmoid_pos, ``Noether.sigmoid_lt_one]),
+     (``Real.tanh, [``Noether.neg_one_lt_tanh, ``Noether.tanh_lt_one]),
+     (``Real.exp, [``Real.exp_pos])]
+  for (c, lems) in table do
+    for x in unaryArgs c tgt #[] do
+      for lem in lems do
+        let pf ← mkAppM lem #[x]
+        let t ← inferType pf
+        liftMetaTactic fun g => do
+          let (_, g) ← (← g.assert `h_range t pf).intro1P
+          return [g]
+
+open Lean Elab Tactic Meta in
+/-- For each `Σ (u * roll u k)` in the goal, add `Σ (u * roll u k) ≤ Σ (u * u)`, the bound on a
+cross term that an energy estimate needs, and `Σ (u * roll u (-k)) = Σ (u * roll u k)`; and
+`0 ≤ x⁻¹` for each inverse `positivity` can sign. -/
+elab "noether_energy_facts" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let rec go (e : Expr) (acc : Array Expr) : Array Expr :=
+    let acc :=
+      if e.isAppOfArity ``Noether.Tensor.sum 2 && !e.hasLooseBVars && !acc.contains e then
+        acc.push e
+      else acc
+    match e with
+    | .app f a => go a (go f acc)
+    | .mdata _ b => go b acc
+    | _ => acc
+  for sm in go tgt #[] do
+    let prod := sm.appArg!
+    unless prod.isAppOfArity ``HMul.hMul 6 do continue
+    let u := prod.appFn!.appArg!
+    let r := prod.appArg!
+    unless r.isAppOfArity ``Noether.Tensor.roll 3 do continue
+    unless ← isDefEq r.appFn!.appArg! u do continue
+    for lem in [``Noether.Tensor.sum_mul_roll_le, ``Noether.Tensor.sum_mul_roll_neg] do
+      let pf ← mkAppM lem #[u, r.appArg!]
+      let t ← inferType pf
+      liftMetaTactic fun g => do
+        let (_, g) ← (← g.assert `h_energy t pf).intro1P
+        return [g]
+  -- the sign of each scalar factor `x⁻¹` that `positivity` can find, for `nlinarith` to scale by
+  let rec invs (e : Expr) (acc : Array Expr) : Array Expr :=
+    let acc :=
+      if e.isAppOfArity ``Inv.inv 3 && !e.hasLooseBVars && !acc.contains e then acc.push e
+      else acc
+    match e with
+    | .app f a => invs a (invs f acc)
+    | .mdata _ b => invs b acc
+    | _ => acc
+  for y in invs tgt #[] do
+    let t ← mkAppM ``LE.le #[← mkAppOptM ``OfNat.ofNat #[some (← inferType y), some (mkRawNatLit 0), none], y]
+    let g ← mkFreshExprMVar t
+    if ← Noether.Step.closes g.mvarId! (← `(tactic| positivity)) then
+      liftMetaTactic fun m => do
+        let (_, m) ← (← m.assert `h_inv t (← instantiateMVars g)).intro1P
+        return [m]
+
+/-- A sum of products of shifted states: an adjoint identity, summation by parts, or an energy
+inequality. Each product becomes a sum of `c * Σ (u * roll v k)` (`Lemmas/Energy.lean`); an
+identity is then `ring`, and an inequality `nlinarith` with each cross term bounded by the
+energy. -/
+macro "noether_energy" : tactic =>
+  `(tactic|
+    (intros
+     simp only [noether_simp, Tensor.replicate_mul_eq_smul, Tensor.mul_replicate_eq_smul,
+       Tensor.div_replicate_eq_smul, Tensor.map_neg_eq_neg, smul_mul_assoc, mul_smul_comm,
+       add_mul, sub_mul, mul_add, mul_sub, neg_mul, mul_neg, neg_neg, Tensor.sum_add,
+       Tensor.sum_sub, Tensor.sum_neg, Tensor.sum_smul, Tensor.sum_roll_mul, Tensor.roll_roll,
+       Tensor.roll_zero]
+     first
+       | (ring_nf; done)
+       | (noether_energy_facts
+          try simp only [neg_neg] at *
+          nlinarith)))
+
+/-- A bound, a sign or an order, entry by entry: `lo ≤ f(u) i ≤ hi` from `lo ≤ u j ≤ hi`, or
+`f(u) i ≤ f(v) i` from `u j ≤ v j`. Down at one index, each entry the kernel reads gets its
+hypothesis, and `nlinarith` multiplies a weight's sign into a neighbour's bound: the step from
+`0 ≤ c ≤ 1` to `(1 - c) u i + c u (i - 1) ≥ lo`. -/
+macro "noether_box" : tactic =>
+  `(tactic|
+    (try simp only [Tensor.Pos.iff_forall, Tensor.Nonneg.iff_forall] at *
+     repeat' (first | (refine ⟨?_, ?_⟩) | (intro _))
+     all_goals
+       (try simp only [noether_simp, noether_equiv, Tensor.roll, Tensor.add_apply, Tensor.sub_apply,
+          Tensor.mul_apply, Tensor.div_apply, Tensor.neg_apply, Tensor.zero_apply,
+          Tensor.smul_apply, Tensor.replicate_apply, Tensor.map_apply, Tensor.map₂_apply]
+        noether_specialize_reads
+        noether_range_facts
+        nlinarith)))
 
 open Lean Elab Tactic Meta in
 /-- Every `Real.sqrt x` in the goal or a hypothesis, `x` free of bound variables. -/
@@ -486,6 +631,10 @@ macro_rules
        | (noether_spec_simp; done)
        -- linearly from an equation among the hypotheses: a constraint kept at zero
        | (noether_eq_hyps; done)
+       -- a bound or an order kept entry by entry: a step blending a cell with its neighbours
+       | (noether_box; done)
+       -- sums of products of shifted states: adjoints and energy estimates
+       | (noether_energy; done)
        -- a conjunction, one part at a time
        | (refine ⟨?_, ?_⟩ <;> noether_auto))))
 
