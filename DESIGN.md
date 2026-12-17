@@ -130,17 +130,33 @@ just a lookup table — users can add their own.
 |---|---|
 | `Conserves(R, of=x)` | `R(f(x)) = R(x)` — sum, mass, momentum, energy |
 | `Equivariant(under=g, in_=x)` | `f(g x) = g (f x)` — translation, reflection, permutation |
-| `Invariant(P)` | `P(x) → P(f x)` — the scan-carry workhorse |
+| `Invariant(under=g, in_=x)` | `f(g x) = f(x)` — a statistic that cannot see a shift |
 | `Linear(in_=x)` | `f(a·x + b·y) = a·f(x) + b·f(y)` |
-| `Positive` / `Bounded(lo, hi)` | range preservation |
+| `Homogeneous(degree=k)` | `f(λx) = λᵏ f(x)` |
+| `Preserves("nonneg" \| "positive")` | sign preservation |
 | `MaximumPrinciple` | `min x ≤ (f x)ᵢ ≤ max x` — TVD-adjacent |
-| `Monotone(in_=x)` | `x ≤ y → f x ≤ f y` pointwise |
-| `Idempotent` / `Involutive` | `f∘f = f` / `f∘f = id` |
-| `Commutes(g)` | `f∘g = g∘f` |
-| `Symmetric` | `f(x)ᵀ = f(x)`, or invariance under index reversal |
-| `Exact(on=polynomials(k))` | reproduces degree-≤k exactly — order of accuracy |
+| `Idempotent` | `f∘f = f` |
+| `RoundTrip(inverse=g)` | `g∘f = id` |
+| `Reversible(negate= \| flip=)` | a step run backwards returns to its start |
+| `ConsistentFlux(physical=f)` | `F(u, u) = f(u)` |
+| `FixedPoint(when=...)` | `f(x) = x` in a steady state |
+| `KeepsConstraint(c)` | `c∘f = c`, or `c x = 0 → c (f x) = 0` |
+| `Annihilates(after=g)` | `f∘g = 0` |
+| `PartitionOfUnity` / `Distribution` | `Σ f(x) = 1`, and entries `≥ 0` |
+| `ThermoConsistent`, `Accurate` | an EoS's Maxwell relations; a stencil's order |
 
-`Conserves` and `Invariant` alone cover most of what a PDE person wants.
+Planned: `Bounded(lo, hi)`, `Monotone(in_=x)` (`x ≤ y → f x ≤ f y` pointwise), `Commutes(g)`
+(`f∘g = g∘f`), `Symmetric` (`f(x)ᵀ = f(x)`), `Exact(on=polynomials(k))` (reproduces degree ≤ k
+exactly). A one-step invariant `P(x) → P(f x)` of a scan carry is a `Custom` or `Preserves`.
+
+The structural identities (`Invariant` to `Distribution`) take a kernel that returns a tuple
+and compare field by field, calling it inline, since Lean has no tuple-valued definition to
+call. Their proofs are algebra on the kernel's definition. Two tactics were added for them:
+`softmax_sum_one`, a `noether_simp` lemma for normalised exponentials on a non-empty shape, and
+`noether_eq_hyps`, which takes a tensor equation among the hypotheses down to one index and
+lets `linarith` combine it with the goal.
+
+`Conserves` and `Preserves` alone cover most of what a PDE person wants.
 
 ---
 

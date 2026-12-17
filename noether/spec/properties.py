@@ -85,13 +85,21 @@ class Property:
         args = [overrides.get(k, kw[k]) for k in specs]
         return opaque(fn)(*args)
 
-    def _obligation(self, name, build, specs, source, description=None, **kwargs) -> Obligation:
-        """Build an obligation, prefixing the user's declared assumptions."""
+    def _obligation(
+        self, name, build, specs, source, description=None, aliases=None, **kwargs
+    ) -> Obligation:
+        """Build an obligation, prefixing the user's declared assumptions.
+
+        ``aliases`` maps a kernel parameter the obligation does not quantify over to the one
+        that stands in for it, so an assumption about the first is stated about the second.
+        """
         assumptions = self.assume
+        aliases = dict(aliases or {})
 
         def with_assumptions(**kw):
             hyps, concl = build(**kw)
-            extra = [_eval_assumption(a, kw, self.key) for a in assumptions]
+            seen = {**kw, **{a: kw[b] for a, b in aliases.items()}}
+            extra = [_eval_assumption(a, seen, self.key) for a in assumptions]
             return [*extra, *hyps], concl
 
         return build_obligation(

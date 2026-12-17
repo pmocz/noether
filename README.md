@@ -198,7 +198,24 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `Idempotent(of=x)` | `f(f(x)) = f(x)` — limiters, clamps |
 | `ThermoConsistent(energy=, pressure=, capacity=, sound_speed_sq=)` | an EoS's `c = ∂e/∂T`, `ρ² ∂(e/ρ)/∂ρ = p - T ∂p/∂T` and `c_s² = ∂p/∂ρ + T (∂p/∂T)² / (ρ c)` |
 | `Accurate(derivative=, order=, at=, step=)` | a finite-difference stencil is within `C·M·hᵖ` of the derivative, for every smooth function |
+| `Invariant(under=g, in_=x)` | `f(g x) = f(x)` — a variance under a shift, softmax under adding a constant |
+| `Homogeneous(degree=k, in_=...)` | `f(λ x) = λᵏ f(x)` — the Euler flux is degree 1 in the conserved state |
+| `RoundTrip(inverse=g, of=x)` | `g(f(x)) = x` — primitive and conserved variables convert both ways |
+| `Reversible(of=..., negate="dt" \| flip=g)` | a step run backwards, by `-dt` or by flipping momenta, returns to its start |
+| `ConsistentFlux(physical=f, left=..., right=...)` | `F(u, u) = f(u)` — a numerical flux with equal states is the physical one |
+| `FixedPoint(of=x, when=[...])` | `f(x) = x` in a steady state: a lake at rest, a hydrostatic column |
+| `KeepsConstraint(constraint=c, of=...)` | `c(f(x)) = c(x)`, or `c(x) = 0 → c(f(x)) = 0` — constrained transport keeps `div B` |
+| `Annihilates(after=g, into=..., from_=...)` | `f(g(a)) = 0` for every `a` — a divergence of a curl |
+| `PartitionOfUnity()` | `sum(f(x)) = 1` — interpolation weights |
+| `Distribution()` | every entry `≥ 0` and `sum(f(x)) = 1` — softmax, Boltzmann weights |
 | `Custom(build=...)` | anything the above cannot say |
+
+The structural properties accept a kernel that returns several fields as a tuple, as a Riemann
+solver or a two-variable integrator does, and compare field by field. A function they take
+(`inverse=`, `physical=`, `constraint=`, `after=`) receives the kernel's output first and any
+further parameter by name from the kernel's, so `inverse=lambda en, gamma: ...` gets the
+kernel's `gamma`. State `FixedPoint`'s `when` solved for one variable (`p_r = p_l - g dx rho`),
+so the proof can substitute it.
 
 `shapes={"u": "n"}` makes the theorem quantify over every size. `shapes={"u": 128}`
 proves it only at 128 — a much weaker statement, and the report says so rather
@@ -360,20 +377,24 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **54 properties**
-across 38 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **67 properties**
+across 56 kernels, and the deliberately broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
 `examples/hamiltonian/`, a Lax-Friedrichs flux that holds a contact in `examples/riemann/`, and
 a moving contact whose energy flux drops the kinetic energy in `examples/finite_volume/contact.py`,
 a NumPy upwind step with an outflow boundary in `examples/numpy/`, and forward Euler on a
-decay source, claimed positive for every step size, in `examples/positivity/`. A verifier that
+decay source, claimed positive for every step size, in `examples/positivity/`, and a control
+beside each structural identity in `examples/structure/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
 Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
-`Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. `Accurate` is exercised by `examples/accuracy/`. Implemented but not yet covered
+`Custom` with `has_deriv`, and `ThermoConsistent`, are exercised by `examples/thermo/`. The
+structural identities, from `Invariant` to `Distribution`, are exercised by
+`examples/structure/`, each with a claim that must fail beside it. `Accurate` is exercised by
+`examples/accuracy/`. Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
 
 Known limits — all of them hard errors with a hint, never silent
@@ -411,7 +432,9 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
                     softmax, attention, LoRA, GroupNorm), numpy/ (kernels written with NumPy),
-                    positivity/ (signs through exponentials, quotients and square roots)
+                    positivity/ (signs through exponentials, quotients and square roots),
+                    structure/ (invariance, homogeneity, round trips, reversibility, consistent
+                    fluxes, steady states, kept constraints, partitions of unity)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the

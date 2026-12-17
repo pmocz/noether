@@ -345,6 +345,53 @@ elab "noether_at_index " x:ident : tactic => withMainContext do
       let (_, g) ← (← g.assert (← mkFreshUserName `hi) t pf).intro1P
       return [g]
 
+open Lean Elab Tactic Meta in
+/-- For each hypothesis `h : a = b` between tensors indexed like `i`, adds `congrFun h i`: the
+equation at that index, where `linarith` can use it. -/
+elab "noether_eq_at " x:ident : tactic => withMainContext do
+  let xe ← Term.elabTerm x none
+  let xt ← inferType xe
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    let some (α, _, _) := ty.eq? | continue
+    let .forallE _ dom _ _ ← whnfR α | continue
+    unless ← isDefEq dom xt do continue
+    let pf ← mkAppM ``congrFun #[d.toExpr, xe]
+    let t ← inferType pf
+    liftMetaTactic fun g => do
+      let (_, g) ← (← g.assert (← mkFreshUserName `h_at) t pf).intro1P
+      return [g]
+
+open Lean Elab Tactic Meta in
+/-- Fails unless some hypothesis is an equation, so that `noether_eq_hyps` costs nothing on the
+goals it cannot help. -/
+elab "noether_has_eq_hyp" : tactic => withMainContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← instantiateMVars d.type).isEq then return
+  throwError "no hypothesis is an equation"
+
+/-- An identity that holds because a hypothesis does, linearly: a constraint kept at zero
+because the update changes it by nothing, `D (f x) = 0` from `D x = 0`. Goes down to one index,
+takes every tensor equation and quantified hypothesis there, and hands the result to
+`linarith`, which finds the multiple of each hypothesis to use. Monomials are ordered by
+`ring_nf` first when `linarith` alone fails. -/
+macro "noether_eq_hyps" : tactic =>
+  `(tactic|
+    (intros
+     noether_has_eq_hyp
+     first
+       | (ext i
+          noether_eq_at i
+          noether_at_index i
+          simp [noether_simp, noether_equiv] at *
+          -- `linarith` matches products only up to syntax: `a / dy / dx` and `a / dx / dy`
+          -- are one monomial once `ring_nf` has ordered them
+          first | linarith | (ring_nf at *; linarith))
+       | (simp [noether_simp] at *
+          first | linarith | (ring_nf at *; linarith))))
+
 /-- A pointwise rational identity between tensors: a finite-volume update divided back into
 primitive variables. Each equation goes down to one index and the side conditions are taken at
 that index. `simp` states a quotient's side condition as a conjunction, so the parts are split
@@ -437,6 +484,8 @@ macro_rules
        | (noether_fixed_sum; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
+       -- linearly from an equation among the hypotheses: a constraint kept at zero
+       | (noether_eq_hyps; done)
        -- a conjunction, one part at a time
        | (refine ⟨?_, ?_⟩ <;> noether_auto))))
 

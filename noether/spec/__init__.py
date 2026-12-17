@@ -33,10 +33,32 @@ from .properties import (
     reverse,
     shift,
 )
+from .structure import (
+    Annihilates,
+    ConsistentFlux,
+    Distribution,
+    FixedPoint,
+    Homogeneous,
+    Invariant,
+    KeepsConstraint,
+    PartitionOfUnity,
+    Reversible,
+    RoundTrip,
+)
 from .trace import Obligation, build_obligation, opaque
 
 __all__ = [
     "Accurate",
+    "Annihilates",
+    "ConsistentFlux",
+    "Distribution",
+    "FixedPoint",
+    "Homogeneous",
+    "Invariant",
+    "KeepsConstraint",
+    "PartitionOfUnity",
+    "Reversible",
+    "RoundTrip",
     "Conserves",
     "Custom",
     "Equivariant",

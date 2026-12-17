@@ -37,6 +37,16 @@ from .ir.registry import all_ops
 from .report import Ledger, Result, Status, ledger_from, render
 from .spec import (
     Accurate,
+    Annihilates,
+    ConsistentFlux,
+    Distribution,
+    FixedPoint,
+    Homogeneous,
+    Invariant,
+    KeepsConstraint,
+    PartitionOfUnity,
+    Reversible,
+    RoundTrip,
     Conserves,
     Custom,
     Equivariant,
@@ -85,6 +95,16 @@ def supported_ops() -> list[str]:
 
 __all__ = [
     "Accurate",
+    "Annihilates",
+    "ConsistentFlux",
+    "Distribution",
+    "FixedPoint",
+    "Homogeneous",
+    "Invariant",
+    "KeepsConstraint",
+    "PartitionOfUnity",
+    "Reversible",
+    "RoundTrip",
     "Bool",
     "Checker",
     "Conserves",

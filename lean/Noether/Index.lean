@@ -33,6 +33,13 @@ instance instDecEqIdx : (s : Shape) → DecidableEq (Idx s)
     have : DecidableEq (Idx s) := instDecEqIdx s
     inferInstanceAs (DecidableEq (Fin _ × Idx s))
 
+instance instNonemptyIdxNil : Nonempty (Idx []) := inferInstanceAs (Nonempty Unit)
+
+/-- A shape whose every axis is non-empty has an index: what a softmax's sum to one needs. -/
+instance instNonemptyIdxSucc (n : ℕ) (s : Shape) [Nonempty (Idx s)] :
+    Nonempty (Idx ((n + 1) :: s)) :=
+  inferInstanceAs (Nonempty (Fin (n + 1) × Idx s))
+
 /-- A rank-1 index is just a `Fin n`, up to the trailing `Unit`. -/
 @[simp] theorem idx_cons_nil (n : ℕ) : Idx [n] = (Fin n × Unit) := rfl
 
