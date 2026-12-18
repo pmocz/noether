@@ -24,6 +24,7 @@ import Noether.Tactic.Deriv
 import Noether.Library.Leapfrog
 import Noether.Library.Accuracy
 import Noether.Library.Crown
+import Noether.Library.NeuralLimiterShape
 import Noether.Float.Format
 import Noether.Float.Mirror
 

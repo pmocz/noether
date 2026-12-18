@@ -25,7 +25,7 @@ import jax.numpy as jnp
 from jax import lax
 
 import noether
-from noether import Conserves, Custom, Rounded
+from noether import Conserves, Custom, Real, Rounded
 
 # Exact dyadic-rational trained weights (identical to adirondax/radiation/neural_limiter.py).
 _SCALE = 1024.0
@@ -78,6 +78,49 @@ def _neural_diff(sigma, g, c):
 def neural_fld_diffusion_coeff(sigma, g, c):
     """The trained 1→8→1 ReLU neural FLD diffusion coefficient ``D_θ(σ, g, c)``."""
     return _neural_diff(sigma, g, c)
+
+
+def _neural_limiter(R):
+    return 1.0 / (jnp.sqrt(9.0 + R**2) * (1.0 + _neural_mlp(R / (1.0 + R))))
+
+
+_OTHER_R = {"S": Real[()]}
+
+
+@noether.prove(
+    Custom(
+        name="never_rises",
+        extra_args=_OTHER_R,
+        build=lambda fn, R, S: ([noether.le(R, S)], noether.le(fn(S), fn(R))),
+    ),
+    Custom(
+        name="flux_factor_never_falls",
+        extra_args=_OTHER_R,
+        build=lambda fn, R, S: ([noether.le(R, S)], noether.le(R * fn(R), S * fn(S))),
+    ),
+    Custom(
+        name="eddington_at_most_one",
+        build=lambda fn, R: ([], noether.le(fn(R) + (R * fn(R)) ** 2, 1.0)),
+    ),
+    Custom(
+        name="eddington_at_least_third",
+        build=lambda fn, R: ([], noether.ge(fn(R) + (R * fn(R)) ** 2, noether.exact(1, 3))),
+    ),
+    shapes={"R": ()},
+    assume=[lambda R: noether.ge(R, 0.0)],
+    # False: at R = 0 the network gives lambda = 1 / (3 (1 + 167/524288)), just below 1/3.
+    # Lean proves the failure: `neuralEddington_lt_third_at_zero`.
+    expect_fail=["eddington_at_least_third"],
+)
+def neural_flux_limiter(R):
+    """The trained limiter ``lambda_theta(R) = sigma D_theta / c`` at ``R = g / sigma``.
+
+    A flux limiter must not rise with ``R``, its flux factor ``R lambda = |F| / (c E)`` must not
+    fall, and its Eddington factor ``chi = lambda + (R lambda)^2`` must lie in ``[1/3, 1]``.
+    None of these follows from ``h_theta > 0`` alone; Lean proves the first three over the
+    trained weights (``Noether.Library.NeuralLimiterShape``) and refutes ``chi >= 1/3``.
+    """
+    return _neural_limiter(R)
 
 
 # ---------------------------------------------------------------------------

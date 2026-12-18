@@ -54,6 +54,19 @@ Because $z = \frac{g}{\sigma + g} \in [0, 1)$ covers the **entire semi-infinite 
    $$D_\theta(\sigma, g, c)\,g < c \implies |F| = D_\theta|\nabla E| < cE$$
    and in every IEEE-754 round-to-nearest format (`binary16`, `bfloat16`, `binary32`, `binary64`), $\mathrm{rnd}(D_\theta g) \le c$.
 
+### 3.1 Shape: monotone and realizable, from the trained weights
+
+The three laws above hold for *any* correction with $h \ge 0$: the Larsen prefactor does the work. A flux limiter must also have the right *shape*, and that does depend on the weights. [`lean/Noether/Library/NeuralLimiterShape.lean`](../../lean/Noether/Library/NeuralLimiterShape.lean) proves, for all $0 \le R_1 \le R_2$ and all $R \ge 0$:
+
+| Theorem | Statement | Why it matters |
+|---|---|---|
+| `neuralLam_antitone` | $\lambda_\theta(R_2) \le \lambda_\theta(R_1)$ | steeper gradients never diffuse faster |
+| `neuralFluxFactor_monotone` | $R_1\lambda_\theta(R_1) \le R_2\lambda_\theta(R_2)$ | the flux $\lvert F\rvert / cE = R\lambda$ never drops as the gradient steepens |
+| `neuralEddington_le_one` | $\chi = \lambda_\theta + (R\lambda_\theta)^2 \le 1$ | upper realizability. The Larsen limiter alone overshoots 1 beyond $R = \sqrt{72}$; the network's last cell pulls it back to at most $0.988$ |
+| `neuralEddington_lt_third_at_zero` | $\chi(0) < 1/3$ | **lower realizability fails.** $\lambda_\theta(0) = 1/(3(1 + 167/524288))$, so the network misses the diffusion limit $\lambda(0) = 1/3$ by $3.2 \times 10^{-4}$, and $\chi < 1/3$ for $R \lesssim 0.042$ |
+
+The proofs work in $z = R/(1+R)$, where the network is affine on each of its nine cells. On each cell the quantity is a product of two positive factors that move the same way: $(9 + R^2)\,U^2$ for $\lambda$, and $P(z)\,(U/z)^2$ or $(P/z^2)\,U^2$ for $R\lambda$, with $U = 1 + h_\theta$. The cells are then glued together. Realizability beyond $R = 8$ comes down to one degree-5 polynomial per cell, whose coefficients in $R - R_0$ are all positive. The kernel `neural_flux_limiter` in `neural_fld.py` states all four properties against the Python code. `noether` proves the first three by citing these theorems and lists $\chi \ge 1/3$ as an expected failure.
+
 ---
 
 ## 4. End-to-End Multiphysics & IEEE-754 Verification in `noether`
@@ -65,6 +78,10 @@ The full proof suite lives in [`examples/multiphysics/neural_fld.py`](neural_fld
 | `neural_fld_diffusion_coeff` | `0 < D_θ(σ, g, c)` (positivity) | `∀ σ > 0, g ≥ 0, c > 0` | Lean 4 CROWN | `✓` |
 | `neural_fld_diffusion_coeff` | `λ_θ(R) ≤ 1/3` (diffusion ceiling) | `∀ σ > 0, g ≥ 0, c > 0` | Lean 4 CROWN | `✓` |
 | `neural_fld_diffusion_coeff` | `D_θ · g < c` (`\|F\| < cE`, causality) | `∀ σ > 0, g ≥ 0, c > 0` | Lean 4 CROWN | `✓` |
+| `neural_flux_limiter` | `λ_θ(S) ≤ λ_θ(R)` for `R ≤ S` (never rises) | `∀ 0 ≤ R ≤ S` | Lean 4 cells | `✓` |
+| `neural_flux_limiter` | `R λ_θ(R) ≤ S λ_θ(S)` for `R ≤ S` (flux factor never falls) | `∀ 0 ≤ R ≤ S` | Lean 4 cells | `✓` |
+| `neural_flux_limiter` | `λ_θ + (R λ_θ)² ≤ 1` (Eddington factor, upper realizability) | `∀ R ≥ 0` | Lean 4 cells + polynomial | `✓` |
+| `neural_flux_limiter` | `λ_θ + (R λ_θ)² ≥ 1/3` (lower realizability) | `∀ R ≥ 0` | refuted at `R = 0` | `x` (expected) |
 | `neural_fld_implicit_step` | Exact `(gas + radiation)` energy conservation **even for unconverged `lax.custom_root`** | `∀ ng nx ny` | `noether_auto` | `✓` |
 | `broken_neural_fld_step` | Negative control (flipped sign in gas heating) | `∀ ng nx ny` | `expect_fail` | `x` (expected) |
 | `neural_fld_adaptive_loop` | Exact conservation across adaptive `lax.while_loop` | `∀ n` | `noether_auto` (`whileLoop_preserves_fst`) | `✓` |
@@ -83,7 +100,7 @@ Running `adirondax.radiation.fld2d.radiation_fld2d_step(..., flux_limiter="neura
 ## 6. Reproducing Everything
 
 ```bash
-# 1. Verify all 6 Lean 4 theorems + 1 negative control (zero sorrys)
+# 1. Verify all 9 Lean 4 theorems + 2 expected failures (zero sorrys)
 noether check examples/multiphysics/neural_fld.py --no-cache
 
 # 2. Differentially validate IR & Lean definitions against JAX
