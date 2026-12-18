@@ -12,6 +12,9 @@ Two rules govern this module.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from ..errors import NoetherError, UnsupportedPrimitive
@@ -43,6 +46,11 @@ __all__ = [
     "emit_def",
     "emit_defs",
     "emit_expr",
+    "emit_float_def",
+    "emit_float_defs",
+    "float_name",
+    "float_semantics",
+    "renamed",
     "emit_root",
     "emit_scan",
     "emit_while",
@@ -54,6 +62,86 @@ __all__ = [
 ]
 
 INDENT = "  "
+
+# --------------------------------------------------------------------------
+# Float semantics
+# --------------------------------------------------------------------------
+
+#: The name of the format variable in a float theorem: `fl fmt (a + b)`.
+FORMAT = "fmt"
+
+#: Operations IEEE arithmetic rounds once: the exact result, rounded to the nearest float.
+ROUNDED_OPS = frozenset({"add", "sub", "mul", "div", "sqrt"})
+
+#: Operations whose result is exactly a float when their operands are: they pick, move or
+#: negate floats, or compare them.
+EXACT_OPS = frozenset(
+    {
+        "neg", "abs", "max", "min", "sign", "roll", "rev", "replicate", "select", "identity",
+        "squeeze", "transpose", "rows", "cols", "slice", "concatenate", "get", "of_bool",
+        "eq", "ne", "lt", "le", "gt", "ge", "and", "or",
+    }
+)
+
+#: Set while the float semantics of a kernel's own body is emitted.
+_FLOAT_BODY: ContextVar[bool] = ContextVar("noether_float_body", default=False)
+#: Set while a float theorem is emitted: a call to a kernel is a call to its float semantics.
+_FLOAT_CALLS: ContextVar[bool] = ContextVar("noether_float_calls", default=False)
+#: Names to write in place of others: a hypothesis about `u`, restated for `roll u`.
+_RENAME: ContextVar[dict[str, str]] = ContextVar("noether_rename", default={})
+
+
+@contextmanager
+def renamed(names: dict[str, str]) -> Iterator[None]:
+    """Emit each variable in ``names`` as the name it maps to."""
+    token = _RENAME.set({**_RENAME.get(), **names})
+    try:
+        yield
+    finally:
+        _RENAME.reset(token)
+
+
+@contextmanager
+def float_semantics(body: bool = False) -> Iterator[None]:
+    """Emit kernel calls as their float semantics, ``k_fl fmt ...``; with ``body``, also round
+    every rounded operation and literal of the expression being emitted."""
+    calls = _FLOAT_CALLS.set(True)
+    inner = _FLOAT_BODY.set(body)
+    try:
+        yield
+    finally:
+        _FLOAT_BODY.reset(inner)
+        _FLOAT_CALLS.reset(calls)
+
+
+def float_name(name: str) -> str:
+    return f"{name}_fl"
+
+
+def _rounds(e: Prim) -> bool:
+    if e.op in ROUNDED_OPS:
+        return True
+    if e.op == "integer_pow":
+        if e.params.get("y") in (1, 2):
+            # `x ** 2` is `x * x`, rounded once.
+            return e.params.get("y") == 2
+        raise UnsupportedPrimitive(
+            f"integer_pow y={e.params.get('y')} in float semantics",
+            hint="XLA expands x**k into k-1 multiplications, each rounded; write the products "
+            "out, so the rounding of each is explicit",
+        )
+    if e.op in EXACT_OPS:
+        return False
+    raise UnsupportedPrimitive(
+        f"{e.op} in float semantics",
+        hint="float semantics covers +, -, *, / and sqrt, which IEEE rounds correctly, and the "
+        "operations that only move, pick or negate floats; XLA's exp, log, tanh and its "
+        "reductions are not correctly rounded and have no model yet",
+    )
+
+
+def _round(text: str, scalar: bool) -> str:
+    return f"({FORMAT}.rnd {text})" if scalar else f"(Noether.Float.fl {FORMAT} {text})"
 
 
 def lean_type(ty: Type) -> str:
@@ -106,12 +194,12 @@ def lean_literal(value, ty: Type) -> str:
 
 def emit_expr(e: Expr) -> str:
     if isinstance(e, Var):
-        return e.name
+        return _RENAME.get().get(e.name, e.name)
     if isinstance(e, Lit):
-        return lean_literal(e.value, e.ty)
+        return _float_literal(lean_literal(e.value, e.ty), e.value)
     if isinstance(e, Const):
         if e.ty.rank == 0:
-            return lean_literal(e.value.item(), e.ty)
+            return _float_literal(lean_literal(e.value.item(), e.ty), e.value.item())
         raise UnsupportedPrimitive(
             "closed-over constant array",
             hint=f"{e.name} is a captured array of shape {e.ty}. Pass it as an "
@@ -126,14 +214,24 @@ def emit_expr(e: Expr) -> str:
             "_scalar": e.ty.rank == 0,
             "_arg_dtypes": tuple(a.ty.dtype for a in e.args),
         }
-        return opdef.lean([emit_expr(a) for a in e.args], params)
+        text = opdef.lean([emit_expr(a) for a in e.args], params)
+        if _FLOAT_BODY.get() and _rounds(e):
+            return _round(text, e.ty.rank == 0)
+        return text
     if isinstance(e, Call):
         args = " ".join(emit_expr(a) for a in e.args)
+        if _FLOAT_CALLS.get():
+            return f"({float_name(e.func.name)} {FORMAT}{' ' + args if args else ''})"
         return f"({e.func.name} {args})" if args else e.func.name
     if isinstance(e, Proj):
         return _emit_proj(emit_expr(e.src), e.index, e.arity)
     if isinstance(e, Tup):
         return "(" + ", ".join(emit_expr(x) for x in e.elts) + ")"
+    if _FLOAT_BODY.get() and isinstance(e, (Scan, While, Root)):
+        raise UnsupportedPrimitive(
+            f"{type(e).__name__.lower()} in float semantics",
+            hint="a float theorem covers one step for now; loops come next",
+        )
     if isinstance(e, Scan):
         return emit_scan(e)
     if isinstance(e, While):
@@ -141,6 +239,13 @@ def emit_expr(e: Expr) -> str:
     if isinstance(e, Root):
         return emit_root(e)
     raise NoetherError(f"cannot emit {type(e).__name__}")
+
+
+def _float_literal(text: str, value) -> str:
+    """A literal in float semantics is the float nearest it: `0.1` is not one."""
+    if not _FLOAT_BODY.get() or isinstance(value, bool) or float(value) == 0.0:
+        return text
+    return f"({FORMAT}.rnd {text})"
 
 
 def _emit_proj(src: str, index: int, arity: int) -> str:
@@ -316,6 +421,40 @@ def emit_def(func: Func) -> str:
         )
     lines.append(f"{INDENT}{emit_expr(func.result)}")
     return "\n".join(lines)
+
+
+def emit_float_def(func: Func) -> str:
+    """The float semantics of ``func``: the same definition, with every rounded operation and
+    literal rounded to the format ``fmt``, as ``k_fl fmt ...``."""
+    names = {p.name for p in func.params} | {b.var.name for b in func.body}
+    if FORMAT in names:
+        raise NoetherError(
+            f"{func.name}: a value named {FORMAT!r} clashes with the format variable of its "
+            "float semantics; rename it"
+        )
+    with float_semantics(body=True):
+        head = (
+            f"noncomputable def {float_name(func.name)} ({FORMAT} : Noether.Float.Format) "
+            f"{binders(func)} :"
+        )
+        lines = [f"{head} {lean_type(func.ty)} :="]
+        for b in func.body:
+            lines.append(
+                f"{INDENT}let {b.var.name} : {lean_type(b.var.ty)} := {emit_expr(b.value)}"
+            )
+        lines.append(f"{INDENT}{emit_expr(func.result)}")
+    return "\n".join(lines)
+
+
+def emit_float_defs(func: Func) -> list[str]:
+    """The float semantics of ``func`` and of every kernel it calls, callees first."""
+    out, seen = [], set()
+    for f in func.all_funcs():
+        if f.name in seen:
+            continue
+        seen.add(f.name)
+        out.append(emit_float_def(f))
+    return out
 
 
 def emit_defs(func: Func) -> list[str]:

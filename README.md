@@ -80,6 +80,22 @@ still drifts by O(ε·n). That is a useful statement anyway: it cleanly separate
 "my scheme is wrong" from "my scheme is fine and this is roundoff", which is the
 bug class that eats days.
 
+`Rounded(prop)` lifts the first row of that table for the claim it wraps. The theorem is about
+the kernel's **float semantics**: every `+`, `-`, `*`, `/` and `sqrt` rounded to the nearest
+float, ties to even, in any binary format (`Noether.Float.Format`; the `NoetherFloat` library
+builds binary32, binary64, binary16 and bfloat16 from
+[FloatLib](https://github.com/lean-dojo/FloatLib)'s IEEE model). Rounding changes what kind of
+statement comes out:
+
+| Claim | In floats |
+|---|---|
+| `Conserves(sum)` | a drift bound, `\|sum f(x) - sum x\| ≤ f_fl_roundoff(x)`, computed from the kernel. A flux rounding both neighbours read cancels and costs nothing |
+| `Preserves`, `Bounded`, pointwise orders | the same statement. Rounding is monotone, so an order between floats can survive exactly: upwind positivity does, its lower box bound does not |
+| `Equivariant` | the same equation. It holds when the program rounds the same reals on the mirrored data: `(a + b) - 2u` is mirror-symmetric, `(a - 2u) + b` is not |
+
+The float theorems assume the inputs are floats and that nothing overflows; they do not model a
+fused multiply-add XLA may contract, flush-to-zero, or reductions. See `examples/float/`.
+
 There is a second trusted layer: the **primitive model**. Noether asserts,
 without proof, that its `mul` means what `lax.mul_p` means. `noether validate`
 tests it in two steps. It runs the lowered IR against JAX on random inputs *and
@@ -216,6 +232,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `SummationByParts(of=u, adjoint=g)` | `Σ f(u) v = -Σ u g(v)` — forward and backward differences |
 | `CorrectDerivative(of=g, wrt=x)` | the kernel is `dg/dx` — a hand-coded flux Jacobian or stiffness |
 | `Custom(build=...)` | anything the above cannot say |
+| `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant` |
 
 The structural properties accept a kernel that returns several fields as a tuple, as a Riemann
 solver or a two-variable integrator does, and compare field by field. A function they take
@@ -432,6 +449,8 @@ noether/            the Python library
   spec/             property library and the propositional layer
   lean/             emitter, project layout, build driver, proof cache
 lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
+  Noether/Float/      the rounding model the float theorems are stated over
+  NoetherFloat.lean   IEEE formats from FloatLib, and binary32 counterexamples
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
 examples/           finite volume (1D, a periodic 2D grid with constrained transport, and a
@@ -445,7 +464,8 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     structure/ (invariance, homogeneity, round trips, reversibility, consistent
                     fluxes, steady states, kept constraints, partitions of unity),
                     analysis/ (bounds, invariant regions, monotone steps, self-adjoint,
-                    dissipative and summation-by-parts operators, hand-coded derivatives)
+                    dissipative and summation-by-parts operators, hand-coded derivatives),
+                    float/ (drift bounds, exact positivity and symmetry under rounding)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the
@@ -455,6 +475,8 @@ trust model and the open questions.
 
 ## Requirements
 
-Python ≥ 3.10 · JAX ≥ 0.6 · NumPy ≥ 1.24 · Lean `leanprover/lean4:v4.36.0` with
+Python ≥ 3.10 · JAX ≥ 0.6 · NumPy ≥ 1.24 · Lean `leanprover/lean4:v4.37.0` with
 matching Mathlib (pinned in `lean/lean-toolchain` and `lean/lake-manifest.json`;
 the proof cache keys on both, so upgrading either re-verifies everything).
+FloatLib is pinned beside Mathlib; only the `NoetherFloat` library, which instantiates the float
+theorems at the IEEE formats, imports it.

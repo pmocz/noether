@@ -34,8 +34,8 @@ namespace Tensor
 variable {s : Shape}
 
 -- `Tensor s` is reducible to `Idx s → ℝ`, so its pointwise algebra is Mathlib's `Pi` instances
--- and every `Pi` lemma applies. They are noncomputable, as `ℝ` is; `Noether/Float.lean` is where
--- a computable mirror would go.
+-- and every `Pi` lemma applies. They are noncomputable, as `ℝ` is. (`Noether/Float/` models
+-- rounding over these reals for the float theorems; it is not a computable mirror either.)
 
 -- Stated over any index type, as `Pi.add_apply` is: a goal at a concrete shape carries the
 -- unfolded type `Fin n × Unit → ℝ`, which does not unify with `Tensor ?s`.
@@ -167,6 +167,16 @@ keeps `roll`, so the theorems already proved about it stay as they are. -/
     (t : Tensor (n :: m :: p :: q :: s)) (k : ℤ) :
     Tensor (n :: m :: p :: q :: s) :=
   fun i => t (i.1, i.2.1, i.2.2.1, rollPerm q k i.2.2.2.1, i.2.2.2.2)
+
+/-! ## Reflection -/
+
+/-- Reversal of a vector, as `jnp.flip`: `(rev t) i = t (n - 1 - i)`. -/
+@[implicit_reducible] def rev {n : ℕ} (t : Tensor [n]) : Tensor [n] :=
+  fun i => t (revPerm n i.1, i.2)
+
+/-- Reversal along the leading axis, as `jnp.flip(t, axis=0)`. -/
+@[implicit_reducible] def rev0 {n : ℕ} {s : Shape} (t : Tensor (n :: s)) : Tensor (n :: s) :=
+  fun i => t (revPerm n i.1, i.2)
 
 /-- First difference, `(diff t) i = t (i+1) - t i`. -/
 def diff {n : ℕ} (t : Tensor [n + 1]) : Tensor [n] :=

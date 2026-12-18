@@ -71,6 +71,44 @@ A conservation proof in Noether says the *algorithm* conserves. Real
 useful statement — it separates "my scheme is wrong" from "my scheme is
 fine and this is roundoff," which is exactly the bug class that eats days.
 
+### 2.1 Float semantics (`Rounded`)
+
+`Rounded(prop)` opts one claim out of the ℝ idealization. The emitter writes a second
+definition of the kernel, `k_fl fmt`, the same let-chain with every `+ - * /` and `sqrt` wrapped
+in `fl fmt` (`fmt.rnd` for a scalar) and every nonzero literal rounded. Moves, picks and
+negations (`roll`, `rev`, `select`, `max`, `neg`, ...) stay exact: they return one of their
+operands, or its negation, and those are floats. An operation with no correctly rounded model
+(`exp`, `log`, `tanh`, reductions, loops) is a hard error.
+
+The theorem is stated for an abstract `Noether.Float.Format`: a rounding map that is monotone,
+odd and idempotent, with relative error `u` and absolute error `eta`, exact relative error on a
+sum of floats. `NoetherFloat.ofFloatLib` proves those fields from FloatLib's IEEE binary model
+(`Model.roundAt`), so every generated theorem holds at binary32, binary64, binary16 and bfloat16.
+Keeping FloatLib out of the core library keeps every generated module buildable without it. The
+model leaves out overflow (no upper exponent bound), fused multiply-add contraction, and
+flush-to-zero; a theorem is about a program XLA compiles without those.
+
+What the three kinds of claim become:
+
+- **Conservation** becomes a drift bound. Python walks the let-chain backwards from the result
+  carrying each value's weight in the sum: `+` passes the weight to both operands, `-` negates
+  it for the second, a `roll` passes it through, `replicate c *` multiplies it by `c`. A rounding
+  reached with a nonzero weight is a site. What is left must be weight 1 on the conserved
+  input, which is the real identity. The bound is the sum over sites of `|weight|` times the
+  site's error: `u · asum(arg)` for an add or subtract of floats (`Format.err_add`), plus
+  `card · eta` for a product or quotient. The flux in `u - (F - roll F)` gets weight 0, so its
+  rounding drops out. The proof is generated with the bound: one `err_fl_*` fact per site, the
+  exact identity by `simp` and `ring`, and a chain of `abs_wsum_step`.
+- **Pointwise orders** keep their statement. At each index the proof follows each rounding with
+  `Format.le_rnd`/`Format.rnd_le` against the floats around it: 0, the floats the operation
+  reads, and the claim's own scalars. It splits on the sign of every value a later product
+  reads. A bound that does not survive rounding makes the proof fail, and
+  `NoetherFloat.lean` proves binary32 counterexamples for the examples' failing claims.
+- **Equivariance** keeps its equation. The proof unfolds both sides, pushes the symmetry through
+  `fl` and the shifts (`rev_fl`, `rev_roll`), and normalizes every rounded argument with
+  `ring_nf`. Two roundings of the same real are the same float, so it succeeds exactly when the
+  program rounds the same reals in the same nesting on the mirrored data.
+
 Beyond the ℝ idealization there is a second trusted layer: **the primitive
 model**. Noether asserts, without proof, that `Noether.Ops.mul` means what
 `lax.mul_p` means. §12 describes the differential testing that keeps that layer

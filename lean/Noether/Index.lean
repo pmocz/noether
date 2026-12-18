@@ -82,4 +82,34 @@ theorem rollPerm_add (n : ℕ) (j k : ℤ) :
       = (show ZMod (m + 1) from i) + -((j + k : ℤ) : ZMod (m + 1))
     rw [Int.cast_add, neg_add, add_assoc]
 
+/-!
+## Reflection
+
+`revPerm n` reverses `Fin n`: it sends `i` to `n - 1 - i`, as `jnp.flip` reads. On the
+`ZMod` view that `rollPerm` uses it is `i ↦ -1 - i`, so a reflection turns a shift by `k` into
+a shift by `-k` with one `ring`.
+-/
+
+/-- Reversal of `Fin n`, `i ↦ n - 1 - i`, as a permutation. -/
+def revPerm : (n : ℕ) → Equiv.Perm (Fin n)
+  | 0 => Equiv.refl _
+  | (_ + 1) => Equiv.subLeft (-1 : ZMod (_ + 1))
+
+/-- Reflecting a shifted index is shifting the reflected one the other way. -/
+theorem revPerm_rollPerm (n : ℕ) (k : ℤ) (i : Fin n) :
+    revPerm n (rollPerm n k i) = rollPerm n (-k) (revPerm n i) := by
+  cases n with
+  | zero => exact i.elim0
+  | succ m =>
+    show (-1 : ZMod (m + 1)) - ((show ZMod (m + 1) from i) + -(k : ZMod (m + 1))) =
+      ((-1 : ZMod (m + 1)) - (show ZMod (m + 1) from i)) + -((-k : ℤ) : ZMod (m + 1))
+    rw [Int.cast_neg, neg_neg, sub_add_eq_sub_sub, sub_neg_eq_add]
+
+@[simp] theorem revPerm_revPerm (n : ℕ) (i : Fin n) : revPerm n (revPerm n i) = i := by
+  cases n with
+  | zero => exact i.elim0
+  | succ m =>
+    show (-1 : ZMod (m + 1)) - ((-1 : ZMod (m + 1)) - (show ZMod (m + 1) from i)) = i
+    exact sub_sub_cancel _ _
+
 end Noether

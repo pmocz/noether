@@ -10,6 +10,7 @@ import Noether.Lemmas.Linear
 import Noether.Lemmas.Softmax
 import Noether.Lemmas.Step
 import Noether.Lemmas.Energy
+import Noether.Lemmas.Reflect
 import Noether.Scan
 import Noether.Axis
 import Noether.Optics
@@ -22,6 +23,7 @@ import Noether.Tactic.Auto
 import Noether.Tactic.Deriv
 import Noether.Library.Leapfrog
 import Noether.Library.Accuracy
+import Noether.Float.Format
 
 /-!
 # Noether

@@ -34,11 +34,14 @@ from ..spec.prop import (
 from ..spec.trace import Obligation
 from ..ir.from_jaxpr import _lean_name as lean_param
 from .emit import (
+    FORMAT,
     INDENT,
     binders,
     emit_def,
     emit_defs,
     emit_expr,
+    emit_float_def,
+    float_semantics,
     inline,
     lean_type,
     scan_parts,
@@ -65,6 +68,9 @@ class LeanTheorem:
     #: ``(definition, module)`` for each called kernel the statement sees only through the
     #: proved theorems in that module.
     uses: tuple[tuple[str, str], ...] = ()
+    #: A proof script made with the statement, for a float theorem: Noether computed the
+    #: bound, so it writes the proof that follows the same computation.
+    tactic: str | None = None
 
     @property
     def statement_hash(self) -> str:
@@ -239,6 +245,8 @@ def build_theorem(
     """``opaque`` maps the definition of a called kernel to the module holding its proved
     theorems. Such a kernel is imported from there rather than defined here, and is
     irreducible: the proof can use what its theorems say about it, and nothing else."""
+    if obligation.rounding:
+        return _build_float_theorem(obligation)
     func = obligation.func
     _check_derivatives(obligation)
     side = collect_side_conditions(obligation)
@@ -261,6 +269,60 @@ def build_theorem(
         side_conditions=side,
         obligation=obligation,
         uses=tuple(uses),
+    )
+
+
+def _build_float_theorem(obligation: Obligation) -> LeanTheorem:
+    """A claim about the kernel's float semantics: ``k_fl fmt`` in place of ``k``, for every
+    format, with each real input a float of it."""
+    from .floats import (
+        conservation_drift,
+        drift_conclusion,
+        drift_proof,
+        equation_proof,
+        order_proof,
+        rep_binders,
+        roundoff_def,
+    )
+
+    func = obligation.func
+    side = collect_side_conditions(obligation)
+    if side:
+        raise NoetherError(
+            f"{obligation.name}: float claims about kernels with side conditions "
+            f"({', '.join(sc.description for sc in side)}) are not supported yet"
+        )
+    parts = [f"({FORMAT} : Noether.Float.Format)", binders(func), ""]
+    with float_semantics():
+        for i, hyp in enumerate(obligation.hypotheses):
+            parts.append(f"(hyp{i} : {emit_prop(hyp)})")
+        concl = emit_prop(obligation.conclusion)
+    defs = []
+    seen: set[str] = set()
+    for f in func.all_funcs():
+        if f is not func and f.name not in seen:
+            seen.add(f.name)
+            defs.append(emit_float_def(f))
+    if obligation.rounding == "drift":
+        drift, call = conservation_drift(obligation)
+        concl = drift_conclusion(drift, call)
+        defs.append(roundoff_def(drift))
+        tactic, used = drift_proof(drift)
+        parts[2] = rep_binders(func, used)
+    else:
+        tactic = equation_proof(obligation) if obligation.rounding == "equation" else (
+            order_proof(obligation)
+        )
+        parts[2] = rep_binders(func, {p.name for p in func.params if f"hrep_{p.name}" in tactic})
+    binder_text = " ".join(p for p in parts if p)
+    statement = f"theorem {obligation.name} {binder_text} :\n{INDENT}{INDENT}{concl}"
+    return LeanTheorem(
+        name=obligation.name,
+        statement=statement,
+        defs=tuple(defs),
+        side_conditions=(),
+        obligation=obligation,
+        tactic=tactic,
     )
 
 
@@ -292,6 +354,8 @@ def _check_derivatives(obligation: Obligation) -> None:
 def default_tactic(thm: LeanTheorem) -> str:
     """``noether_deriv`` for a derivative claim, ``noether_stencil`` with the stencil's weights
     for an accuracy claim, ``noether_auto`` for everything else."""
+    if thm.tactic is not None:
+        return thm.tactic
     c = thm.obligation.conclusion
     if isinstance(c, HasDeriv):
         return "noether_deriv"
@@ -412,6 +476,21 @@ set_option maxRecDepth 8000
 FOOTER = "\nend Noether.Generated\n"
 
 
+FLOAT_NOTE_OLD = """Floats in the source program are modelled as real numbers.  These theorems say
+nothing about rounding, overflow, or floating-point summation order."""
+
+FLOAT_NOTE_NEW = """Floats in the source program are modelled as real numbers, except in the
+theorems about a kernel's float semantics `k_fl fmt`: those round every +, -, *,
+/ and sqrt to the nearest float of `fmt` (ties to even), and assume no
+overflow, no fused multiply-add and no flush-to-zero."""
+
+FLOAT_PROOF_OPTIONS = (
+    "set_option linter.unusedSimpArgs false in\n"
+    "set_option linter.unusedTactic false in\n"
+    "set_option linter.unreachableTactic false in\n"
+)
+
+
 def _header(uses: Sequence[tuple[str, str]]) -> str:
     """`HEADER`, importing each opaque kernel's module and opening its definition alone, so
     that same-named helpers on the two sides (two `jnp.clip`s) do not collide."""
@@ -500,7 +579,10 @@ def emit_module(
     diagnostics by position, not by declaration name, so without the span an
     error in one theorem would have to be blamed on every theorem in the file.
     """
-    chunks: list[str] = [_header(_all_uses(theorems))]
+    header = _header(_all_uses(theorems))
+    if any(t.obligation.rounding for t in theorems):
+        header = header.replace(FLOAT_NOTE_OLD, FLOAT_NOTE_NEW, 1)
+    chunks: list[str] = [header]
     emitted: set[str] = set()
     for thm in theorems:
         for d in thm.defs:
@@ -522,6 +604,10 @@ def emit_module(
         for sc in thm.side_conditions:
             doc.append(f"    Side condition: {sc.description}")
         doc.append("-/")
+        # A generated float proof tries bounds that may not hold, and splits cases that may
+        # not need it: the linters that flag those steps would flag every such proof.
+        if thm.tactic is not None:
+            doc.insert(0, FLOAT_PROOF_OPTIONS.rstrip("\n"))
         chunks.append("\n".join(doc))
         chunks.append(f"{thm.statement} := by\n{INDENT}{tactic}\n")
         spans[thm.name] = (start, _line_count(chunks))

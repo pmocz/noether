@@ -47,8 +47,9 @@ theorem softmax_sum (t : Tensor s) (h : Nonempty (Idx s)) :
   rw [this, div_self hS.ne']
 
 /-- The form `noether_auto` rewrites with: on a shape with an index, normalised exponentials
-sum to one. -/
-@[noether_simp] theorem softmax_sum_one [Nonempty (Idx s)] (t : Tensor s) :
+sum to one. Ahead of `sum_div_replicate`, which matches the same sum and would leave `S / S`
+with no way to see that `S ≠ 0`. -/
+@[noether_simp high] theorem softmax_sum_one [Nonempty (Idx s)] (t : Tensor s) :
     (map exp t / replicate (map exp t).sum).sum = 1 :=
   softmax_sum t inferInstance
 

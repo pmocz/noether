@@ -112,7 +112,7 @@ macro "noether_eval" : tactic =>
        Fin.sum_univ_succ, Fin.sum_univ_zero, Fin.prod_univ_succ, Fin.prod_univ_zero]
      try simp [Tensor.roll, Tensor.roll0, Tensor.roll1, Tensor.roll2, Tensor.roll3, Tensor.rollAxis,
        Tensor.onAxis, Tensor.broadcastAxis, Shape.removeAxis, Shape.insertAxis,
-       Idx.splitAxis, Idx.dropInserted, rollPerm,
+       Idx.splitAxis, Idx.dropInserted, rollPerm, Tensor.rev, Tensor.rev0, revPerm,
        Tensor.slice, Tensor.slice0, Tensor.slice1, Tensor.get, Tensor.last, Tensor.append,
        Tensor.diff, Tensor.rows,
        Tensor.cols, Tensor.transpose, Tensor.select, Tensor.cmp₂, Tensor.replicate, Tensor.map,

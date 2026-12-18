@@ -13,7 +13,7 @@ of the same fact, and both are proved by the same lemma (`Tensor.sum_roll`).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import jax
@@ -593,3 +593,69 @@ def _eval_assumption(fn: Callable, kw: Mapping[str, Any], key: str) -> P.Prop:
             "array, not a proposition -- use nth.ge(k, 0.0)."
         )
     return result
+
+
+#: Claims whose float statement is the real one, read pointwise: rounding is monotone, so an
+#: order between floats can survive it.
+_ORDER_KEYS = ("preserves", "bounded", "custom", "monotone", "invariant_region")
+
+
+@dataclass
+class Rounded(Property):
+    """The claim of ``inner``, about the kernel as it runs in floats.
+
+    The theorem is about the kernel's float semantics: every add, subtract, multiply, divide
+    and square root rounded to the nearest float, ties to even, in any binary format
+    (``Noether.Float.Format``; ``NoetherFloat`` instantiates binary32, binary64, binary16
+    and bfloat16). Its real inputs are assumed to be floats of the format.
+
+    * ``Rounded(Conserves(sum))`` cannot hold exactly. It becomes a bound on the drift,
+      ``|sum(f(x)) - sum(x)| <= k_fl_roundoff(x)``, which Noether computes from the kernel:
+      a rounding the sum cancels costs nothing.
+    * ``Rounded(Preserves(...))``, ``Rounded(Bounded(...))`` and other pointwise orders keep
+      their statement. Whether they still hold is a real question: positivity of an upwind
+      step does, its lower box bound does not.
+    * ``Rounded(Equivariant(...))`` keeps its statement, an equation between floats. A
+      symmetry survives rounding exactly when the program does the same operations, in the
+      same order, on the mirrored data: ``(a + b) - 2u`` is mirror-symmetric in floats,
+      ``(a - 2u) + b`` is not.
+
+    Not modelled: overflow (results are assumed finite), a fused multiply-add that XLA
+    contracts, flush-to-zero, and the order XLA sums in (no reductions in float kernels yet).
+    """
+
+    inner: Property = field(default_factory=Property)
+    key: str = "rounded"
+
+    def describe(self):
+        return f"in floats: {self.inner.describe()}"
+
+    def obligations(self, fn, specs, source):
+        if isinstance(self.inner, Conserves):
+            kind = "drift"
+        elif isinstance(self.inner, Equivariant):
+            kind = "equation"
+        elif getattr(self.inner, "key", "") in _ORDER_KEYS:
+            kind = "order"
+        else:
+            raise SpecError(
+                f"Rounded({type(self.inner).__name__}): float claims cover Conserves (as a "
+                "drift bound), Equivariant, and pointwise orders (Preserves, Bounded, Custom) "
+                "so far"
+            )
+        self.inner.assume = self.assume
+        out = []
+        for o in self.inner.obligations(fn, specs, source):
+            base = fn.__name__
+            name = (
+                f"{base}_fl{o.name[len(base):]}" if o.name.startswith(base) else f"{o.name}_fl"
+            )
+            out.append(
+                replace(
+                    o,
+                    name=name,
+                    property_name=f"in floats: {o.property_name}",
+                    rounding=kind,
+                )
+            )
+        return out

@@ -4,7 +4,17 @@ defaultTargets = ["Noether"]
 [[require]]
 name = "mathlib"
 scope = "leanprover-community"
-version = "git#v4.36.0"
+version = "git#v4.37.0"
 
 [[lean_lib]]
 name = "Noether"
+
+# Floating-point formats, for the float semantics of `Noether/Float/`. Only `NoetherFloat`
+# imports it: the core library and every generated module build without it.
+[[require]]
+name = "FloatLib"
+git = "https://github.com/lean-dojo/FloatLib.git"
+rev = "1f57cff33a33aceea760e09002b1166733c25356"
+
+[[lean_lib]]
+name = "NoetherFloat"

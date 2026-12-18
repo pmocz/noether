@@ -58,6 +58,9 @@ class Obligation:
     specs: Mapping[str, ArraySpec]
     source: str | None = None
     note: str = ""
+    #: ``"drift"`` or ``"order"`` for a claim about the kernel's float semantics (see
+    #: ``noether.Rounded``); empty for a claim about the real-number program.
+    rounding: str = ""
 
     @property
     def dim_vars(self) -> tuple[str, ...]:

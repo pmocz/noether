@@ -389,6 +389,27 @@ register(
 )
 
 
+def _rev_impl(x, *, axis=0, rank=1):
+    return np.flip(x, axis=axis)
+
+
+def _rev_lean(args, params) -> str:
+    """`Tensor.rev` on a vector, `Tensor.rev0` along the first axis of a grid."""
+    return f"(Tensor.rev{'' if params.get('rank', 1) == 1 else '0'} {args[0]})"
+
+
+register(
+    OpDef(
+        "rev",
+        "structural",
+        _roll_shape,
+        _rev_impl,
+        _rev_lean,
+        note="reflection, `jnp.flip`; Tensor.rev_roll turns a shift by k into one by -k",
+    )
+)
+
+
 def _transpose_shape(tys, params) -> Type:
     perm = params["permutation"]
     sh = tys[0].shape

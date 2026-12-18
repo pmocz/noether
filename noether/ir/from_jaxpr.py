@@ -511,6 +511,21 @@ def _lower_roll(ctx, eqn, args):
     return ctx.prim("roll", args, **params)
 
 
+@handler("rev")
+def _lower_rev(ctx, eqn, args):
+    dims = tuple(eqn.params["dimensions"])
+    rank = args[0].ty.rank
+    if not dims:
+        return args[0]
+    if dims != (0,):
+        raise UnsupportedPrimitive(
+            f"jnp.flip along axes {dims} of a rank-{rank} array",
+            hint="Tensor.rev and Tensor.rev0 reflect the first axis; flip one axis at a time, "
+            "the first",
+        )
+    return ctx.prim("rev", args, axis=0, rank=rank)
+
+
 @handler("noether_diff")
 def _lower_diff(ctx, eqn, args):
     return ctx.prim("diff", args)
@@ -829,6 +844,17 @@ def _lower_call(ctx, eqn, args):
     if params is not None:
         ctx.note_idiom(idiom.describe("jnp.roll", ctx.source))
         return ctx.prim("roll", args, **params)
+
+    # `jnp.flip` is a jitted `_flip` around one `rev`: a definition of its own would only
+    # hide the reflection from the lemmas about it.
+    eqns = inner.jaxpr.eqns
+    if (
+        len(eqns) == 1
+        and eqns[0].primitive.name == "rev"
+        and list(eqns[0].invars) == list(inner.jaxpr.invars)
+        and list(eqns[0].outvars) == list(inner.jaxpr.outvars)
+    ):
+        return _lower_rev(ctx, eqns[0], args)
 
     # `pjit` carries the Python function's name; using it directly means every
     # property of `fv_step` refers to the *same* Lean `def fv_step`, which is
