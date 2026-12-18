@@ -51,6 +51,23 @@ structure Format where
 
 namespace Format
 
+/-- Exact arithmetic, as a format whose rounding does nothing. Every theorem about the float
+semantics `k_fl fmt` holds at `exact`, where `k_fl exact` is the real-number kernel `k`: a
+float claim proved for every format includes the claim about the reals. -/
+def exact : Format where
+  rnd := id
+  u := 0
+  eta := 0
+  u_nonneg := le_refl 0
+  eta_nonneg := le_refl 0
+  mono := monotone_id
+  rnd_neg _ := rfl
+  rnd_rnd _ := rfl
+  err x := by simp
+  err_add x y _ _ := by simp
+
+@[simp] theorem exact_rnd (x : ℝ) : exact.rnd x = x := rfl
+
 variable (M : Format)
 
 /-- `x` is a float of the format. -/

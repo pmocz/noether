@@ -122,3 +122,85 @@ def test_the_float32_upwind_counterexample_is_real():
     u, v, c = np.float32(1.0), np.float32(2.0**-30), np.float32(1.0)
     out = u - c * (u - v)
     assert out.dtype == np.float32 and out == 0.0 < v
+
+
+# --------------------------------------------------------------------------
+# Mirror symmetry of several fields
+# --------------------------------------------------------------------------
+
+
+def _mirror(rho, mom):
+    return jnp.flip(rho), -jnp.flip(mom)
+
+
+def _flux_step(rho, mom, dt):
+    a = jnp.maximum(jnp.abs(mom), jnp.roll(jnp.abs(mom), -1))
+
+    def update(u, f):
+        face = (f + jnp.roll(f, -1)) - a * (jnp.roll(u, -1) - u)
+        return u - dt * (face - jnp.roll(face, 1))
+
+    return update(rho, mom), update(mom, mom * mom / rho)
+
+
+def _lopsided_step(rho, mom, dt):
+    # the left cell's speed only: not a mirror of itself
+    a = jnp.abs(mom)
+
+    def update(u, f):
+        face = (f + jnp.roll(f, -1)) - a * (jnp.roll(u, -1) - u)
+        return u - dt * (face - jnp.roll(face, 1))
+
+    return update(rho, mom), update(mom, mom * mom / rho)
+
+
+_STEP_SHAPES = {"rho": "n", "mom": "n", "dt": ()}
+
+
+def _mirror_theorem(fn):
+    from noether import Equivariant
+
+    (o,) = _obligations(Rounded(Equivariant(under=_mirror, in_=("rho", "mom"))), fn, _STEP_SHAPES)
+    return o, build_theorem(o)
+
+
+def test_the_mirror_of_each_field_is_read_off_the_symmetry():
+    from noether.spec.properties import mirror_signs
+
+    specs = specs_from_shapes(_flux_step, _STEP_SHAPES)
+    assert mirror_signs(_mirror, ("rho", "mom"), specs) == (("rho", True), ("mom", False))
+    with pytest.raises(SpecError, match="must reflect each field"):
+        mirror_signs(lambda rho, mom: (jnp.roll(rho, 1), mom), ("rho", "mom"), specs)
+
+
+def test_a_mirror_of_several_fields_is_a_claim_about_the_float_definition():
+    o, thm = _mirror_theorem(_flux_step)
+    assert o.rounding == "mirror" and o.symmetry == (("rho", True), ("mom", False))
+    assert "_flux_step_fl fmt (Tensor.rev rho) (-(Tensor.rev mom)) dt =" in thm.statement
+    assert "(-(Tensor.rev (_flux_step_fl fmt rho mom dt).2))" in thm.statement
+    assert "hrep" not in thm.statement  # no input need be a float
+    assert any(d.startswith("noncomputable def _flux_step_fl") for d in thm.defs)
+
+
+def test_a_face_flux_is_matched_with_its_cells_swapped():
+    _, thm = _mirror_theorem(_flux_step)
+    assert "extract_lets -merge" in thm.tactic
+    assert "Noether.Float.mir.add_swap" in thm.tactic
+    assert "Noether.Float.mir.sub_swap" in thm.tactic
+    assert "Noether.Float.mir.max_swap" in thm.tactic
+    assert thm.tactic.rstrip().splitlines()[-1].strip().startswith("exact (Prod.ext")
+    assert "fail" not in thm.tactic
+
+
+def test_a_lopsided_scheme_fails_where_it_reads_one_side():
+    _, thm = _mirror_theorem(_lopsided_step)
+    last = thm.tactic.rstrip().splitlines()[-1].strip()
+    assert last.startswith('fail "') and "different cells" in last
+
+
+def test_the_real_mirror_claim_compares_every_field():
+    from noether import Equivariant
+
+    (o,) = _obligations(Equivariant(under=_mirror, in_=("rho", "mom")), _flux_step, _STEP_SHAPES)
+    assert o.name == "_flux_step_equivariant_rho_mom"
+    assert not o.rounding

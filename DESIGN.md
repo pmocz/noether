@@ -86,7 +86,16 @@ sum of floats. `NoetherFloat.ofFloatLib` proves those fields from FloatLib's IEE
 (`Model.roundAt`), so every generated theorem holds at binary32, binary64, binary16 and bfloat16.
 Keeping FloatLib out of the core library keeps every generated module buildable without it. The
 model leaves out overflow (no upper exponent bound), fused multiply-add contraction, and
-flush-to-zero; a theorem is about a program XLA compiles without those.
+flush-to-zero. `Format.exact`, whose rounding is the identity, is a format too, and `k_fl exact`
+is the real kernel: a float claim proved for every format includes the real one.
+
+A theorem is about the program run one operation at a time, each rounded once: what NumPy and
+eager JAX compute. XLA's optimized CPU code is not always that program. Its LLVM backend fuses
+some `a * b + c` into one fused multiply-add, and decides per copy of an expression in a fused
+loop, so cells of one array can round differently. On a Rusanov Euler step (jax 0.12.1, arm64)
+the jitted step broke mirror symmetry in 380 of 500 random states, while NumPy and eager JAX
+kept it in all of them; `--xla_backend_optimization_level=0` happened to restore it. No XLA flag
+turns the contraction off.
 
 What the three kinds of claim become:
 
@@ -104,6 +113,18 @@ What the three kinds of claim become:
   reads, and the claim's own scalars. It splits on the sign of every value a later product
   reads. A bound that does not survive rounding makes the proof fail, and
   `NoetherFloat.lean` proves binary32 counterexamples for the examples' failing claims.
+- **Mirror symmetry of several fields** (`Equivariant(under=g, in_=(...))`, `g` reflecting each
+  field and maybe negating it) is stated about the float definition itself,
+  `k_fl fmt (g x) = g (k_fl fmt x)`, with no hypotheses: division and square root are total in
+  Lean. The proof goes binding by binding. Python finds, for each value the mirrored run
+  computes, the original run's value at the same binding that it mirrors:
+  `Noether.Float.mir keeps d t`, `t` shifted by `d`, reflected, and negated unless `keeps`. A
+  shift moves `d` by `-2k`. A two-sided operation such as a face flux meets its cells in the
+  other order, and is matched with its arguments swapped where it commutes. A subtract swaps
+  with its sign flipped, as `fl (b - a) = -fl (a - b)`. One lemma of `Noether/Float/Mirror.lean`
+  per binding proves each step, with `mir.shift` restating an argument against the original's
+  own shift. When nothing matches, the scheme is lopsided at that binding, and the proof ends in
+  `fail` naming it, so Lean reports the failure.
 - **Equivariance** keeps its equation. The proof unfolds both sides, pushes the symmetry through
   `fl` and the shifts (`rev_fl`, `rev_roll`), and normalizes every rounded argument with
   `ring_nf`. Two roundings of the same real are the same float, so it succeeds exactly when the

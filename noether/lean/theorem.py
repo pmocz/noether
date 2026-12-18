@@ -286,6 +286,8 @@ def _build_float_theorem(obligation: Obligation) -> LeanTheorem:
     )
 
     func = obligation.func
+    if obligation.rounding == "mirror":
+        return _build_mirror_theorem(obligation)
     side = collect_side_conditions(obligation)
     if side:
         raise NoetherError(
@@ -323,6 +325,34 @@ def _build_float_theorem(obligation: Obligation) -> LeanTheorem:
         side_conditions=(),
         obligation=obligation,
         tactic=tactic,
+    )
+
+
+def _build_mirror_theorem(obligation: Obligation) -> LeanTheorem:
+    """``k_fl fmt (g x) = g (k_fl fmt x)`` for a mirror ``g`` of several fields: about the
+    kernel's float definition itself, for every input. Division and square root are total in
+    Lean, so the claim needs no side conditions, and no input need be a float."""
+    from .floats import mirror_proof, mirror_statement
+
+    func = obligation.func
+    defs = []
+    seen: set[str] = set()
+    for f in func.all_funcs():
+        if f.name not in seen:
+            seen.add(f.name)
+            defs.append(emit_float_def(f))
+    binder_text = " ".join(p for p in (f"({FORMAT} : Noether.Float.Format)", binders(func)) if p)
+    statement = (
+        f"theorem {obligation.name} {binder_text} :\n{INDENT}{INDENT}"
+        f"{mirror_statement(func, obligation.symmetry)}"
+    )
+    return LeanTheorem(
+        name=obligation.name,
+        statement=statement,
+        defs=tuple(defs),
+        side_conditions=(),
+        obligation=obligation,
+        tactic=mirror_proof(func, obligation.symmetry),
     )
 
 

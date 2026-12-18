@@ -12,7 +12,7 @@ of the same fact, and both are proved by the same lemma (`Tensor.sum_roll`).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -196,19 +196,28 @@ class Equivariant(Property):
 
     With ``g = roll`` this is discrete translation equivariance, which for a
     periodic scheme is the symmetry behind conservation.
+
+    ``in_`` may name several fields, as a tuple: ``g`` then takes those fields and returns
+    them transformed, and the kernel returns the same fields, transformed the same way. A
+    mirror of the Euler equations reflects density, momentum and energy, and negates the
+    momentum: ``g = lambda rho, m, e: (flip(rho), -flip(m), flip(e))``.
     """
 
     under: Callable[[Any], Any] | None = None
-    in_: str | None = None
+    in_: str | tuple[str, ...] | None = None
     key: str = "equivariant"
 
     def describe(self):
         gname = getattr(self.under, "__name__", "g")
+        if isinstance(self.in_, (tuple, list)):
+            return f"equivariant under {gname}({', '.join(self.in_)})"
         return f"equivariant under {gname}({self.in_ or 'state'})"
 
     def obligations(self, fn, specs, source):
         if self.under is None:
             raise SpecError("Equivariant needs `under=` (e.g. under=nth.shift(1))")
+        if isinstance(self.in_, (tuple, list)):
+            return self._fields_obligations(fn, specs, source)
         _require_unary(self.under)
         arg = self._check_arg(self.in_, specs)
         g = self.under
@@ -220,6 +229,68 @@ class Equivariant(Property):
             return [], P.eq(lhs, rhs)
 
         return [self._obligation(name, build, specs, source)]
+
+    def _fields_obligations(self, fn, specs, source):
+        from .structure import _call, _check_names, _eq_all, _fields
+
+        fields = tuple(self.in_)
+        _check_names(self.key, fields, specs)
+        g = self.under
+
+        def moved(values):
+            out = _fields(g(*values))
+            if len(out) != len(fields):
+                raise SpecError(
+                    f"Equivariant: under= returns {len(out)} field(s) for the {len(fields)} "
+                    f"of in_={fields}"
+                )
+            return out
+
+        def build(**kw):
+            lhs = _call(fn, specs, kw, **dict(zip(fields, moved([kw[a] for a in fields]))))
+            out = _fields(_call(fn, specs, kw))
+            if len(out) != len(fields):
+                raise SpecError(
+                    f"Equivariant: the kernel returns {len(out)} field(s) but in_= names "
+                    f"{len(fields)}"
+                )
+            return [], _eq_all(lhs, moved(out), self.key)
+
+        name = f"{fn.__name__}_equivariant_{'_'.join(fields)}"
+        return [self._obligation(name, build, specs, source)]
+
+
+def mirror_signs(g: Callable, fields: Sequence[str], specs) -> tuple[tuple[str, bool], ...]:
+    """How ``g`` acts on each field, when it reflects them: ``(name, keeps_sign)``.
+
+    Found by running ``g`` on distinct data. Float mirror claims cover reflections that may
+    negate a field; anything else (a shift, a swap of two fields) is refused.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    for a in fields:
+        if len(specs[a].shape) != 1:
+            raise SpecError(
+                f"Rounded(Equivariant): {a!r} has shape {specs[a].shape}; float mirror claims "
+                "reflect vectors"
+            )
+    xs = [rng.standard_normal(7) for _ in fields]
+    out = g(*[jnp.asarray(x) for x in xs])
+    out = tuple(out) if isinstance(out, (tuple, list)) else (out,)
+    signs = []
+    for a, x, y in zip(fields, xs, out):
+        y = np.asarray(y)
+        if np.allclose(y, x[::-1]):
+            signs.append((a, True))
+        elif np.allclose(y, -x[::-1]):
+            signs.append((a, False))
+        else:
+            raise SpecError(
+                f"Rounded(Equivariant): under= must reflect each field, possibly negating it; "
+                f"it does something else to {a!r}"
+            )
+    return tuple(signs)
 
 
 @dataclass
@@ -619,9 +690,14 @@ class Rounded(Property):
       symmetry survives rounding exactly when the program does the same operations, in the
       same order, on the mirrored data: ``(a + b) - 2u`` is mirror-symmetric in floats,
       ``(a - 2u) + b`` is not.
+    * ``Rounded(Equivariant(under=g, in_=(...)))``, a mirror of several fields that may negate
+      some (momentum), states ``k_fl fmt (g x) = g (k_fl fmt x)`` for every input, proved one
+      binding at a time; where the scheme is lopsided Lean is told which binding.
 
-    Not modelled: overflow (results are assumed finite), a fused multiply-add that XLA
-    contracts, flush-to-zero, and the order XLA sums in (no reductions in float kernels yet).
+    The program is the one run an operation at a time, each rounded once, as NumPy and eager
+    JAX run it. XLA's optimized CPU code fuses some multiply-adds into one rounding, and not
+    the same way in every cell. Not modelled either: overflow (results are assumed finite),
+    flush-to-zero, and the order XLA sums in (no reductions in float kernels yet).
     """
 
     inner: Property = field(default_factory=Property)
@@ -631,6 +707,8 @@ class Rounded(Property):
         return f"in floats: {self.inner.describe()}"
 
     def obligations(self, fn, specs, source):
+        if isinstance(self.inner, Equivariant) and isinstance(self.inner.in_, (tuple, list)):
+            return self._mirror_obligations(fn, specs, source)
         if isinstance(self.inner, Conserves):
             kind = "drift"
         elif isinstance(self.inner, Equivariant):
@@ -659,3 +737,27 @@ class Rounded(Property):
                 )
             )
         return out
+
+    def _mirror_obligations(self, fn, specs, source):
+        """A mirror of several fields: the theorem is stated about the kernel's float
+        definition itself, ``k_fl fmt (g x) = g (k_fl fmt x)``, so it needs the kernel alone
+        rather than the inlined real-number claim."""
+        from ..tracing import trace
+
+        if self.inner.under is None:
+            raise SpecError("Equivariant needs `under=`")
+        signs = mirror_signs(self.inner.under, tuple(self.inner.in_), specs)
+        (o,) = self.inner.obligations(fn, specs, source)
+        kernel = trace(fn, specs)
+        base = fn.__name__
+        return [
+            replace(
+                o,
+                name=f"{base}_fl{o.name[len(base):]}",
+                property_name=f"in floats: {o.property_name}",
+                func=kernel,
+                hypotheses=(),
+                rounding="mirror",
+                symmetry=signs,
+            )
+        ]

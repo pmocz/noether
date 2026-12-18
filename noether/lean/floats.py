@@ -28,7 +28,7 @@ from fractions import Fraction
 
 from ..errors import NoetherError
 from ..ir.registry import lookup
-from ..ir.core import Call, Expr, Func, Lit, Prim, Var
+from ..ir.core import Call, Expr, Func, Lit, Prim, Tup, Var
 from ..spec.prop import Compare
 from ..spec.trace import Obligation
 from .emit import (
@@ -671,7 +671,7 @@ def order_proof(obligation: Obligation) -> str:
 
     # The scalars the claim itself compares with (`lo`, `hi`), not those it passes to the call.
     claim_scalars = [
-        n for n in _prop_names(obligation.conclusion) - _call_only(obligation.conclusion)
+        n for n in sorted(_prop_names(obligation.conclusion) - _call_only(obligation.conclusion))
         if n in params and not params[n].ty.rank
     ]
     multiplied: set[str] = set()
@@ -827,3 +827,300 @@ __all__ = [
     "roundoff_def",
     "roundoff_name",
 ]
+
+
+# --------------------------------------------------------------------------
+# Mirror symmetry of several fields
+# --------------------------------------------------------------------------
+
+MIR = "Noether.Float.mir"
+
+
+@dataclass
+class _Image:
+    """What the mirrored run computes for one value of the original run.
+
+    ``kind`` is ``"mir"``: the value is ``mir keeps d of_`` of the original value ``of_``, by
+    ``proof``; ``"same"``: a scalar both runs compute alike; ``"rep"``: a constant tensor,
+    its own mirror at every shift; ``"plain"``: a tensor input the mirror leaves alone.
+    """
+
+    kind: str
+    keeps: bool = True
+    d: int = 0
+    of_: str = ""
+    proof: str = ""
+
+
+class MirrorBroken(FloatUnsupported):
+    """The kernel does not compute the mirror of its result on mirrored data."""
+
+
+def _mir_text(keeps: bool, d: int, of_: str) -> str:
+    return f"{MIR} {'true' if keeps else 'false'} ({d}) {of_}"
+
+
+def mirror_statement(func: Func, signs: tuple[tuple[str, bool], ...]) -> str:
+    """``k_fl fmt (g x) = g (k_fl fmt x)``: the kernel's float definition, run on the
+    reflected fields, returns its results reflected the same way."""
+    keeps = dict(signs)
+    outs = func.result.elts if isinstance(func.result, Tup) else (func.result,)
+    if len(outs) != len(signs):
+        raise FloatUnsupported(
+            f"{func.name} returns {len(outs)} field(s) but the mirror moves {len(signs)}"
+        )
+
+    def moved(name: str, sign: bool) -> str:
+        return f"(Tensor.rev {name})" if sign else f"(-(Tensor.rev {name}))"
+
+    args = " ".join(moved(p.name, keeps[p.name]) if p.name in keeps else p.name for p in func.params)
+    call = f"({float_name(func.name)} {FORMAT} {' '.join(p.name for p in func.params)})"
+    k = len(outs)
+    projs = [".2" * i + (".1" if i < k - 1 else "") for i in range(k)] if k > 1 else [""]
+    rhs = [moved(f"{call}{pr}", sign) for pr, (_, sign) in zip(projs, signs)]
+    right = rhs[0] if k == 1 else "(" + ", ".join(rhs) + ")"
+    return f"{float_name(func.name)} {FORMAT} {args} =\n{INDENT}{INDENT}{INDENT}{right}"
+
+
+def mirror_proof(func: Func, signs: tuple[tuple[str, bool], ...]) -> str:
+    """Chain one ``Noether.Float.mir`` lemma per binding of the kernel.
+
+    Each value the mirrored run computes is shown to be the original run's value at the
+    same binding, shifted by some ``d``, reflected, and negated or not. A two-sided
+    operation, such as a face flux on its two cells, meets its arguments in the other order:
+    it is matched with them swapped, where the operation allows it. When no lemma fits, the
+    kernel is not mirror-symmetric in floats and the binding is named.
+    """
+    keeps = dict(signs)
+    bound = {b.var.name: b.value for b in func.body}
+    # Each original value as a shift of a root value that is not itself a shift.
+    root: dict[str, tuple[str, int]] = {}
+    chain: dict[str, list[str]] = {}
+    images: dict[str, _Image] = {}
+    lines: list[str] = []
+
+    def mirrored(name: str) -> str:
+        return f"{name}'" if name in bound else name
+
+    for p in func.params:
+        root[p.name], chain[p.name] = (p.name, 0), []
+        if p.name in keeps:
+            lemma = "of_rev" if keeps[p.name] else "of_neg_rev"
+            images[p.name] = _Image("mir", keeps[p.name], 0, p.name, f"({MIR}.{lemma} {p.name})")
+        elif p.ty.rank == 0:
+            images[p.name] = _Image("same")
+        else:
+            images[p.name] = _Image("plain")
+
+    def chain_proof(x: str) -> str:
+        r, c = root[x]
+        if x == r:
+            return "(by simp only [Tensor.roll_zero])"
+        return f"(by simp only [{', '.join(chain[x])}, Tensor.roll_roll, Tensor.roll_zero] <;> norm_num)"
+
+    def image(e: Expr, where: str) -> _Image:
+        if isinstance(e, Var):
+            return images[e.name]
+        if isinstance(e, Prim) and e.op == "replicate":
+            if any(images[v.name].kind != "same" for v in _vars(e)):
+                raise MirrorBroken(f"{where}: a constant built from a field")
+            return _Image("rep")
+        if isinstance(e, Lit) and e.ty.rank == 0:
+            return _Image("same")
+        raise FloatUnsupported(f"{where}: the mirror proof cannot follow {e}")
+
+    def against(img: _Image, target: str, d: int) -> str:
+        """``img``'s proof, restated against the original value ``target`` at shift ``d``."""
+        if img.kind == "rep":
+            return f"({MIR}.replicate rfl ({d}))"
+        if img.of_ == target and img.d == d:
+            return img.proof
+        r, c_from = root[img.of_]
+        _, c_to = root[target]
+        return (
+            f"({img.proof}.trans ({MIR}.shift (R := {r}) (kX := {c_from}) (kY := {c_to}) "
+            f"{chain_proof(img.of_)} {chain_proof(target)} (by norm_num)))"
+        )
+
+    def canon(img: _Image) -> tuple[str, int]:
+        r, c = root[img.of_]
+        return r, c + img.d
+
+    def arg_name(e: Expr, where: str) -> str:
+        if isinstance(e, Var):
+            return e.name
+        raise FloatUnsupported(f"{where}: the mirror proof needs each argument bound to a name")
+
+    try:
+        final = _mirror_chain(func, signs, keeps, bound, root, chain, images, lines, mirrored,
+                              chain_proof, image, against, canon, arg_name)
+    except MirrorBroken as exc:
+        # Lean is told why, at the binding where it breaks: the claim fails there.
+        final = None
+        lines.append("fail " + _lean_string(str(exc)))
+    names = [mirrored(b.var.name) for b in func.body] + [b.var.name for b in func.body]
+    head = [f"unfold {float_name(func.name)}"]
+    if func.body:
+        head.append(f"extract_lets -merge {' '.join(names)}")
+    tail = [f"exact {final}"] if final else []
+    return ("\n" + INDENT).join([*head, *lines, *tail])
+
+
+def _lean_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+
+def _mirror_chain(func, signs, keeps, bound, root, chain, images, lines, mirrored, chain_proof,
+                  image, against, canon, arg_name) -> str:
+    seen: dict[tuple, str] = {}
+    for b in func.body:
+        name, e = b.var.name, b.value
+        where = f"{func.name}: {name} = {e}"
+        if b.var.ty.rank == 0:
+            if any(images[v.name].kind != "same" for v in _vars(e)):
+                raise FloatUnsupported(f"{where}: a scalar computed from a field (a reduction)")
+            images[name] = _Image("same")
+            continue
+        if not isinstance(e, Prim):
+            raise FloatUnsupported(f"{where}: the mirror proof cannot follow it")
+        if e.op == "replicate":
+            images[name] = image(e, where)
+            continue
+        args = [image(a, where) for a in e.args]
+        if any(a.kind == "plain" for a in args):
+            raise MirrorBroken(f"{where}: reads a tensor input the mirror leaves alone")
+        if e.op == "roll":
+            if e.params.get("rank", 1) != 1:
+                raise FloatUnsupported(f"{where}: a roll along an axis of a grid")
+            x = arg_name(e.args[0], where)
+            k = int(e.params["shift"])
+            (a,) = args
+            r, c = root[x]
+            root[name], chain[name] = (r, c + k), [name, *chain[x]]
+            d = a.d + root[a.of_][1] - c - 2 * k
+            images[name] = _Image("mir", a.keeps, d, name, f"h_{name}")
+            proof = f"{MIR}.roll {against(a, x, a.d + root[a.of_][1] - c)} (by norm_num)"
+        else:
+            # A value computed twice, as `jnp.abs(u)` written twice, is one value: later
+            # operations may meet either copy.
+            key = (e.op, tuple(sorted(e.params.items())), tuple(str(a) for a in e.args))
+            if key in seen:
+                first = seen[key]
+                root[name], chain[name] = (first, 0), [name, first]
+            else:
+                seen[key] = name
+                root[name], chain[name] = (name, 0), []
+            keeps_, d, proof = _mirror_step(e, args, against, canon, root, where)
+            images[name] = _Image("mir", keeps_, d, name, f"h_{name}")
+        lines.append(f"have h_{name} : {mirrored(name)} = {_mir_text(images[name].keeps, images[name].d, name)} :=")
+        lines.append(f"{INDENT}{proof}")
+
+    outs = func.result.elts if isinstance(func.result, Tup) else (func.result,)
+    finals = []
+    for out, (field, sign) in zip(outs, signs):
+        if not isinstance(out, Var) or images[out.name].kind != "mir":
+            raise MirrorBroken(f"{func.name}: result {out} is not a mirror of a computed value")
+        img = images[out.name]
+        if img.keeps != sign:
+            raise MirrorBroken(
+                f"{func.name}: on mirrored data its result for {field} comes out with the "
+                f"{'same' if img.keeps else 'opposite'} sign, not the "
+                f"{'same' if sign else 'opposite'} one"
+            )
+        if canon(img) != (root[out.name][0], root[out.name][1]):
+            raise MirrorBroken(
+                f"{func.name}: on mirrored data its result for {field} comes out shifted by "
+                f"{canon(img)[1] - root[out.name][1]} cell(s): the scheme is lopsided"
+            )
+        lemma = "to_rev" if sign else "to_neg_rev"
+        finals.append(f"({MIR}.{lemma} {against(img, out.name, 0)})")
+    final = finals[-1]
+    for f in reversed(finals[:-1]):
+        final = f"(Prod.ext {f} {final})"
+    return final
+
+
+def _vars(e: Expr) -> list[Var]:
+    from ..ir.core import walk
+
+    return [n for n in walk(e) if isinstance(n, Var)]
+
+
+def _mirror_step(e: Prim, args: list[_Image], against, canon, root, where: str):
+    """The lemma for one pointwise operation, its arguments' images, and the sign and shift
+    of its result's image."""
+    names = [a.name if isinstance(a, Var) else None for a in e.args]
+    op = e.op
+    unary = {"abs": "abs", "neg": "neg", "sqrt": "sqrt"}
+    if op in unary:
+        (a,) = args
+        if a.kind != "mir":
+            raise FloatUnsupported(f"{where}: {op} of a constant")
+        if op == "sqrt" and not a.keeps:
+            raise MirrorBroken(f"{where}: the square root of a field that changes sign")
+        x = names[0]
+        d = canon(a)[1] - root[x][1]
+        keeps = True if op == "abs" else a.keeps
+        return keeps, d, f"{MIR}.{unary[op]} {against(a, x, d)}"
+    if op not in ("add", "sub", "mul", "div", "max", "min"):
+        raise FloatUnsupported(f"{where}: no mirror lemma for {op}")
+    a, b = args
+    if any(n is None for n, img in zip(names, args) if img.kind != "rep"):
+        raise FloatUnsupported(f"{where}: the mirror proof needs each argument bound to a name")
+
+    def sign_rule(sa: bool, sb: bool, swapped: bool) -> bool | None:
+        if op in ("add", "sub"):
+            if sa != sb:
+                return None
+            return (not sa) if (op == "sub" and swapped) else sa
+        if op in ("mul", "div"):
+            return sa == sb
+        return True if (sa and sb) else None
+
+    def shift_of(img: _Image, target: Expr) -> int | None:
+        """The shift at which ``img`` mirrors the original argument ``target``."""
+        if img.kind == "rep":
+            return None
+        if not isinstance(target, Var):
+            return "x"  # type: ignore[return-value]
+        r, c = canon(img)
+        rt, ct = root[target.name]
+        return c - ct if r == rt else "x"  # type: ignore[return-value]
+
+    for swapped in (False, True):
+        if swapped and op in ("div",):
+            continue
+        targets = (e.args[1], e.args[0]) if swapped else (e.args[0], e.args[1])
+        if swapped and any(img.kind == "rep" for img in args):
+            continue
+        shifts = [shift_of(img, t) for img, t in zip(args, targets)]
+        if "x" in shifts:
+            continue
+        known = {s for s in shifts if s is not None}
+        if len(known) > 1:
+            continue
+        d = known.pop() if known else 0
+        sa, sb = a.keeps, b.keeps
+        keeps = sign_rule(sa, sb, swapped)
+        if keeps is None:
+            raise MirrorBroken(
+                f"{where}: {op} of values that change sign differently on mirrored data"
+            )
+        if op == "mul" and swapped:
+            keeps = sb == sa
+        pa = against(a, targets[0].name if isinstance(targets[0], Var) else "", d)
+        pb = against(b, targets[1].name if isinstance(targets[1], Var) else "", d)
+        lemma = f"{op}_swap" if swapped else op
+        if op in ("max", "min") and not (sa and sb):
+            raise MirrorBroken(f"{where}: {op} of a field that changes sign")
+        return keeps, d, f"{MIR}.{lemma} {pa} {pb}"
+    seen = ", ".join(
+        f"{t.name} reflected about cell {canon(img)[1] - root[t.name][1]}"
+        for img, t in zip(args, e.args)
+        if img.kind == "mir" and isinstance(t, Var) and canon(img)[0] == root[t.name][0]
+    )
+    raise MirrorBroken(
+        f"{where}: on mirrored data this {op} meets its arguments at different cells "
+        f"({seen or 'from different values'}), in either order; the scheme treats its two "
+        "sides differently here"
+    )

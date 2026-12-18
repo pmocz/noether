@@ -61,6 +61,9 @@ class Obligation:
     #: ``"drift"`` or ``"order"`` for a claim about the kernel's float semantics (see
     #: ``noether.Rounded``); empty for a claim about the real-number program.
     rounding: str = ""
+    #: For a ``"mirror"`` claim: each reflected field of the kernel with whether it keeps its
+    #: sign, as ``((name, keeps_sign), ...)``. The kernel's results reflect like its fields.
+    symmetry: tuple[tuple[str, bool], ...] = ()
 
     @property
     def dim_vars(self) -> tuple[str, ...]:

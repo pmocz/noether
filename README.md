@@ -92,9 +92,13 @@ statement comes out:
 | `Conserves(sum)` | a drift bound, `\|sum f(x) - sum x\| ≤ f_fl_roundoff(x)`, computed from the kernel. A flux rounding both neighbours read cancels and costs nothing |
 | `Preserves`, `Bounded`, pointwise orders | the same statement. Rounding is monotone, so an order between floats can survive exactly: upwind positivity does, its lower box bound does not |
 | `Equivariant` | the same equation. It holds when the program rounds the same reals on the mirrored data: `(a + b) - 2u` is mirror-symmetric, `(a - 2u) + b` is not |
+| `Equivariant(under=g, in_=(...))`, a mirror of several fields | `k_fl fmt (g x) = g (k_fl fmt x)` for every input, exactly. A Rusanov step for the Euler equations, momentum negated by the mirror, is mirror-symmetric bit for bit; the same flux summed in another order is not, and Lean names the binding where it breaks |
 
-The float theorems assume the inputs are floats and that nothing overflows; they do not model a
-fused multiply-add XLA may contract, flush-to-zero, or reductions. See `examples/float/`.
+The float theorems assume the inputs are floats and that nothing overflows; they do not model
+flush-to-zero or reductions. They are about the program run one operation at a time, each rounded
+once, as NumPy and eager JAX run it. A jitted kernel need not be that program: XLA's optimized
+CPU code fuses some multiply-adds into one rounding, and not the same way in every cell, so a
+jitted Euler step breaks the mirror symmetry the op-by-op one keeps. See `examples/float/`.
 
 There is a second trusted layer: the **primitive model**. Noether asserts,
 without proof, that its `mul` means what `lax.mul_p` means. `noether validate`
@@ -232,7 +236,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `SummationByParts(of=u, adjoint=g)` | `Σ f(u) v = -Σ u g(v)` — forward and backward differences |
 | `CorrectDerivative(of=g, wrt=x)` | the kernel is `dg/dx` — a hand-coded flux Jacobian or stiffness |
 | `Custom(build=...)` | anything the above cannot say |
-| `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant` |
+| `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant`, including a mirror of several fields |
 
 The structural properties accept a kernel that returns several fields as a tuple, as a Riemann
 solver or a two-variable integrator does, and compare field by field. A function they take
@@ -465,7 +469,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     fluxes, steady states, kept constraints, partitions of unity),
                     analysis/ (bounds, invariant regions, monotone steps, self-adjoint,
                     dissipative and summation-by-parts operators, hand-coded derivatives),
-                    float/ (drift bounds, exact positivity and symmetry under rounding)
+                    float/ (drift bounds, exact positivity, mirror symmetry of an Euler step)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the
