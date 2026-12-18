@@ -24,7 +24,7 @@ from ..errors import SpecError
 from ..ir.core import KERNEL_PREFIX, Expr, Func, Tup
 from ..ir.from_jaxpr import lower_closed_jaxpr
 from ..ir.inline import inline
-from ..typing import ArraySpec, SpecTree, flatten_specs, to_jax_avals
+from ..typing import ArraySpec, SpecTree, flat_avals, flatten_specs, unflatten_dynamic
 from .prop import (
     Compare,
     Conj,
@@ -120,8 +120,32 @@ def opaque(fn: Callable) -> Callable:
     :class:`~noether.ir.core.Call`.  The effect is that the emitted Lean says
     ``fv_step u lam`` rather than re-inlining the kernel into every theorem --
     statements stay readable and one ``def`` is shared by all its properties.
+
+    Non-array PyTree leaves (such as activation functions on an ``equinox.Module``)
+    are kept static across the ``jit`` boundary, just like ``eqx.filter_jit``.
     """
-    return jax.jit(fn)
+
+    def _is_dynamic(x: Any) -> bool:
+        return isinstance(x, (jax.Array, jax.core.Tracer))
+
+    @functools.wraps(fn)
+    def wrapped(*args):
+        leaves, treedef = jax.tree_util.tree_flatten(args)
+        dyn_mask = [_is_dynamic(x) for x in leaves]
+        if all(dyn_mask):
+            return jax.jit(fn)(*args)
+        dyn_vals = [x for x, d in zip(leaves, dyn_mask) if d]
+        static_vals = [x for x, d in zip(leaves, dyn_mask) if not d]
+
+        def _inner(*dyn):
+            it_d, it_s = iter(dyn), iter(static_vals)
+            rebuilt = [next(it_d) if d else next(it_s) for d in dyn_mask]
+            return fn(*jax.tree_util.tree_unflatten(treedef, rebuilt))
+
+        _inner.__name__ = getattr(fn, "__name__", "kernel")
+        return jax.jit(_inner)(*dyn_vals)
+
+    return wrapped
 
 
 def build_obligation(
@@ -134,14 +158,12 @@ def build_obligation(
     note: str = "",
 ) -> Obligation:
     specs = dict(specs)
-    avals = to_jax_avals(specs)
     flat = flatten_specs(specs)
-    order = list(specs)
     counter = itertools.count()
     captured: dict[str, Any] = {}
 
-    def wrapper(*args):
-        result = builder(**dict(zip(order, args)))
+    def wrapper(*flat_args):
+        result = builder(**unflatten_dynamic(specs, flat_args))
         if not (isinstance(result, tuple) and len(result) == 2):
             raise SpecError(
                 f"property {property_name!r} must return (hypotheses, conclusion)"
@@ -159,7 +181,7 @@ def build_obligation(
             )
         return tuple(values)
 
-    closed = jax.make_jaxpr(wrapper)(*[avals[k] for k in order])
+    closed = jax.make_jaxpr(wrapper)(*flat_avals(specs))
     func = lower_closed_jaxpr(closed, name, param_names=list(flat), source=source)
 
     slots = _result_slots(func)

@@ -228,6 +228,22 @@ theorem sum_onAxis {s : Shape} (a : Fin s.length)
     (x : Tensor [b, m, n]) (y : Tensor [b, n]) : Tensor [b, m] :=
   vmap0₂ matvec x y
 
+@[noether_simp] theorem matvec_add {m n : ℕ}
+    (A : Tensor [m, n]) (x y : Tensor [n]) :
+    A.matvec (x + y) = A.matvec x + A.matvec y := by
+  ext i
+  simp only [matvec, add_apply]
+  rw [← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun j _ => by ring
+
+@[noether_simp] theorem matvec_replicate_mul {m n : ℕ}
+    (A : Tensor [m, n]) (c : ℝ) (x : Tensor [n]) :
+    A.matvec (replicate c * x) = replicate c * A.matvec x := by
+  ext i
+  simp only [matvec, mul_apply, replicate_apply]
+  rw [Finset.mul_sum]
+  refine Finset.sum_congr rfl fun j _ => by ring
+
 @[noether_simp] theorem batchedMatvec_add {b m n : ℕ}
     (A : Tensor [b, m, n]) (x y : Tensor [b, n]) :
     A.batchedMatvec (x + y) = A.batchedMatvec x + A.batchedMatvec y := by

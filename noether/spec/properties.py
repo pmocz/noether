@@ -131,11 +131,14 @@ class Property:
     def _lookup_path(self, path: str, mapping: Mapping[str, Any]) -> Any:
         cur: Any = mapping
         for part in path.split("."):
-            if not isinstance(cur, Mapping) or part not in cur:
+            if isinstance(cur, Mapping) and part in cur:
+                cur = cur[part]
+            elif hasattr(cur, part):
+                cur = getattr(cur, part)
+            else:
                 raise SpecError(
-                    f"{self.key}: {path!r} not found (missing key {part!r})"
+                    f"{self.key}: {path!r} not found (missing key/attr {part!r})"
                 )
-            cur = cur[part]
         return cur
 
     def _extract_out(self, out: Any, arg: str) -> Any:

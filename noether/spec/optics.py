@@ -25,7 +25,7 @@ import jax.numpy as jnp
 from ..errors import SpecError
 from ..ir.from_jaxpr import dtype_of
 from ..ir.shapes import from_jax_shape
-from ..typing import ArraySpec, SpecTree, to_jax_avals
+from ..typing import ArraySpec, SpecTree, flat_avals, unflatten_dynamic
 from . import prop as P
 from .properties import Property
 from .trace import Obligation, opaque
@@ -63,8 +63,13 @@ def _fresh_name(base: str, taken: Mapping[str, Any]) -> str:
 
 def _output_spec(fn: Callable, specs: Mapping[str, SpecTree]) -> ArraySpec:
     """Infer the output ArraySpec of ``fn`` at its declared symbolic shapes."""
-    avals = to_jax_avals(specs)
-    out = jax.eval_shape(fn, *[avals[k] for k in specs])
+    order = list(specs)
+
+    def _call(*flat_args):
+        kw = unflatten_dynamic(specs, flat_args)
+        return fn(*[kw[k] for k in order])
+
+    out = jax.eval_shape(_call, *flat_avals(specs))
     leaves = jax.tree_util.tree_leaves(out)
     if len(leaves) != 1:
         raise SpecError(

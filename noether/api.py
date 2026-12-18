@@ -177,7 +177,10 @@ def prove(
         if numpy:
             spec.fn, spec.numpy_fn = from_numpy(fn), fn
         _REGISTRY.append(spec)
-        fn.__noether__ = spec  # type: ignore[attr-defined]
+        try:
+            fn.__noether__ = spec  # type: ignore[attr-defined]
+        except (AttributeError, TypeError):
+            pass  # frozen PyTrees / Equinox modules returned by eqx.filter_checkpoint
         traced = kernel_call(spec.fn)
 
         # Outside Noether this is `fn`. While Noether traces another kernel that calls it, the

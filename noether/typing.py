@@ -31,14 +31,16 @@ def is_spec_leaf(x: Any) -> bool:
 def _path_suffix(path) -> str:
     parts = []
     for entry in path:
-        key = getattr(entry, "key", getattr(entry, "idx", str(entry)))
+        key = getattr(entry, "key", getattr(entry, "name", getattr(entry, "idx", str(entry))))
         parts.append(str(key))
     return "_".join(parts)
 
 
 def flatten_specs(specs: Mapping[str, SpecTree]) -> dict[str, ArraySpec]:
-    """Flatten a parameter spec map (which may hold dicts of specs) into one entry per tensor
-    leaf, in the exact order ``jax.make_jaxpr`` assigns to its ``invars``."""
+    """Flatten a parameter spec map (which may hold dicts or any registered JAX PyTree such as
+    an ``equinox.Module``) into one entry per ``ArraySpec`` leaf, in exact traversal order.
+    Non-``ArraySpec`` static leaves (e.g. activation functions on an Equinox module) are kept
+    out of the dynamic parameter list and re-attached by :func:`unflatten_dynamic`."""
     out: dict[str, ArraySpec] = {}
     for pname, spec in specs.items():
         if isinstance(spec, ArraySpec):
@@ -47,14 +49,47 @@ def flatten_specs(specs: Mapping[str, SpecTree]) -> dict[str, ArraySpec]:
         leaves, _ = jax.tree_util.tree_flatten_with_path(spec, is_leaf=is_spec_leaf)
         for path, leaf in leaves:
             if not isinstance(leaf, ArraySpec):
-                raise SpecError(
-                    f"leaf {pname}.{_path_suffix(path)} is {leaf!r}, not an ArraySpec"
-                )
+                continue
             flat_name = f"{pname}_{_path_suffix(path)}" if path else pname
             while flat_name in out:
                 flat_name += "_"
             out[flat_name] = leaf
     return out
+
+
+def unflatten_dynamic(specs: Mapping[str, SpecTree], flat_vals) -> dict[str, Any]:
+    """Rebuild each parameter PyTree in ``specs`` by filling its ``ArraySpec`` leaves from
+    ``flat_vals`` while preserving any static non-``ArraySpec`` leaves (e.g. callables)."""
+    it = iter(flat_vals)
+    out: dict[str, Any] = {}
+    for pname, spec in specs.items():
+        if isinstance(spec, ArraySpec):
+            out[pname] = next(it)
+            continue
+        leaves, treedef = jax.tree_util.tree_flatten(spec, is_leaf=is_spec_leaf)
+        rebuilt = [next(it) if isinstance(leaf, ArraySpec) else leaf for leaf in leaves]
+        out[pname] = jax.tree_util.tree_unflatten(treedef, rebuilt)
+    return out
+
+
+def flat_avals(specs: Mapping[str, SpecTree]) -> list[Any]:
+    """Flat list of ``ShapeDtypeStruct``s corresponding to ``flatten_specs(specs)``."""
+    flat = flatten_specs(specs)
+    names: list[str] = []
+    for spec in flat.values():
+        for n in spec.symbolic_names:
+            if n not in names:
+                names.append(n)
+    env: dict[str, Any] = {}
+    if names:
+        dims = jax_export.symbolic_shape(", ".join(names))
+        env = dict(zip(names, dims))
+    return [
+        jax.ShapeDtypeStruct(
+            tuple(_resolve(d, env) for d in spec.shape), _np_dtype(spec.dtype)
+        )
+        for spec in flat.values()
+    ]
 
 
 def flatten_witness(
@@ -132,27 +167,10 @@ _NP_DTYPE = {REAL: np.float32, INT: np.int32, BOOL: np.bool_}
 
 
 def to_jax_avals(specs: Mapping[str, SpecTree]) -> dict[str, Any]:
-    """Turn declared specs (plain or dict-structured PyTrees) into ``ShapeDtypeStruct``s,
-    allocating one JAX symbolic dimension per distinct symbolic name so that shared names really
-    do denote a shared size."""
-    names: list[str] = []
-    for spec in flatten_specs(specs).values():
-        for n in spec.symbolic_names:
-            if n not in names:
-                names.append(n)
-    env: dict[str, Any] = {}
-    if names:
-        dims = jax_export.symbolic_shape(", ".join(names))
-        env = dict(zip(names, dims))
-
-    def to_aval(spec: ArraySpec):
-        shape = tuple(_resolve(d, env) for d in spec.shape)
-        return jax.ShapeDtypeStruct(shape, _np_dtype(spec.dtype))
-
-    return {
-        key: jax.tree_util.tree_map(to_aval, spec, is_leaf=is_spec_leaf)
-        for key, spec in specs.items()
-    }
+    """Turn declared specs (plain, dict, or arbitrary JAX PyTrees such as ``equinox.Module``)
+    into ``ShapeDtypeStruct``s, allocating one JAX symbolic dimension per distinct symbolic name
+    so that shared names really do denote a shared size."""
+    return unflatten_dynamic(specs, flat_avals(specs))
 
 
 def _np_dtype(dtype: str):
@@ -208,10 +226,17 @@ def coerce_spec(value: Any, *, where: str = "") -> SpecTree:
         return Real[value]
     if isinstance(value, list):
         return Real[tuple(value)]
+    # Any registered JAX PyTree (e.g. equinox.Module, NamedTuple, custom dataclass) whose
+    # dynamic leaves are ArraySpecs (or shape shorthands).
+    leaves, treedef = jax.tree_util.tree_flatten(value, is_leaf=is_spec_leaf)
+    if not jax.tree_util.treedef_is_leaf(treedef) and any(
+        isinstance(leaf, ArraySpec) for leaf in leaves
+    ):
+        return value
     raise SpecError(
         f"cannot read a shape{at} from {value!r}. Use a symbolic name "
         '("n"), a tuple of them (("m", "n")), an int for a fixed size, '
-        "() for a scalar, a dict of shapes, or a Real[...] spec."
+        "() for a scalar, a dict/PyTree of shapes, or a Real[...] spec."
     )
 
 

@@ -21,7 +21,7 @@ from .ir.core import Func, Prim, walk
 from .ir.interp import NonTerminatingLoop, eval_func
 from .ir.registry import all_ops
 from .tracing import signature_specs, trace
-from .typing import ArraySpec, SpecTree, flatten_specs, is_spec_leaf
+from .typing import ArraySpec, SpecTree, flatten_specs, is_spec_leaf, unflatten_dynamic
 
 
 @dataclass(frozen=True)
@@ -73,17 +73,14 @@ def validate(
     count = 0
     skipped = 0
     chaotic = 0
+    flat_spec_list = list(flatten_specs(specs).values())
+    order = list(specs)
     for size in sizes:
         env = {d: size for d in dims}
         for _ in range(trials):
-            tree_args = [
-                jax.tree_util.tree_map(
-                    lambda s: _sample(s, env, rng), spec, is_leaf=is_spec_leaf
-                )
-                for spec in specs.values()
-            ]
-            flat_args = jax.tree_util.tree_leaves(tree_args)
-            jax_args = [jax.tree_util.tree_map(jnp.asarray, a) for a in tree_args]
+            flat_args = [_sample(s, env, rng) for s in flat_spec_list]
+            kw_args = unflatten_dynamic(specs, [jnp.asarray(a) for a in flat_args])
+            jax_args = [kw_args[k] for k in order]
             try:
                 got_raw = eval_func(func, flat_args, env)
                 want_raw = fn(*jax_args)

@@ -288,6 +288,18 @@ _DIRECT = {
 }
 
 
+@handler("one_minus_square")
+def _lower_one_minus_square(ctx, eqn, args):
+    """Derivative helper emitted by JAX's VJP of ``tanh``: ``1 - x^2``."""
+    (x,) = args
+    out_shape = x.ty.shape
+    sq = ctx.bind(ctx.prim("mul", (x, x)))
+    one = Lit(1.0, Type(REAL, ()))
+    if out_shape:
+        one = ctx.bind(Prim("replicate", (one,), {"shape": out_shape}, Type(REAL, out_shape)))
+    return ctx.prim("sub", (one, sq))
+
+
 @handler(*_DIRECT)
 def _lower_direct(ctx, eqn, args):
     op = _DIRECT[eqn.primitive.name]

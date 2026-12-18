@@ -56,7 +56,17 @@ def _call(fn: Callable, specs: Mapping[str, Any], kw: Mapping[str, Any], **overr
     """The kernel at ``kw`` with ``overrides``: through one shared definition when it returns a
     single array, inline when it returns a tuple."""
     args = [overrides.get(k, kw.get(k)) for k in specs]
-    if isinstance(jax.eval_shape(fn, *args), (tuple, list)):
+    leaves, treedef = jax.tree_util.tree_flatten(args)
+    dyn_mask = [isinstance(x, (jax.Array, jax.core.Tracer)) for x in leaves]
+    dyn_vals = [x for x, d in zip(leaves, dyn_mask) if d]
+    static_vals = [x for x, d in zip(leaves, dyn_mask) if not d]
+
+    def _eval(*dyn):
+        it_d, it_s = iter(dyn), iter(static_vals)
+        rebuilt = [next(it_d) if d else next(it_s) for d in dyn_mask]
+        return fn(*jax.tree_util.tree_unflatten(treedef, rebuilt))
+
+    if isinstance(jax.eval_shape(_eval, *dyn_vals), (tuple, list)):
         return fn(*args)
     return opaque(fn)(*args)
 
