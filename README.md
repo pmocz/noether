@@ -171,6 +171,65 @@ JAX would compute differently (writes through `reshape` views, out-of-bounds ind
 array values), and checks on random inputs that the traced kernel matches NumPy before proving
 anything. See `examples/numpy/upwind.py`.
 
+### PyTrees and Equinox modules
+
+A parameter may be any JAX PyTree: a dict of fields, a tuple, a `NamedTuple`, a
+registered dataclass or an `equinox.Module`. Give its spec the same structure, with a `Real[...]` at each array leaf; static
+leaves such as an activation function stay as they are. The theorem quantifies over every leaf.
+A property names a field by its path:
+
+```python
+FIELDS = {"mass": ("nx", "ny"), "energy": ("nx", "ny")}
+
+
+@noether.prove(
+    Conserves(noether.sum, of="U.mass"),
+    Conserves(noether.sum, of="U.energy"),
+    shapes={"U": FIELDS, "fx": FIELDS, "fy": FIELDS, "dt": ()},
+)
+def fv_dict_step(U, fx, fy, dt):
+    return {
+        k: U[k]
+        - dt * (fx[k] - jnp.roll(fx[k], 1, axis=0))
+        - dt * (fy[k] - jnp.roll(fy[k], 1, axis=1))
+        for k in ("mass", "energy")
+    }
+```
+
+That is `examples/multiphysics/radhydro.py`.
+
+An `equinox.Module` goes in the same way. `eqx.tree_at` puts the specs in a template module, so
+`shapes={"layer": linear, "x": "n"}`, with `linear` an `eqx.nn.Linear` whose weight is
+`Real["m", "n"]`, proves `layer(x)` linear for every width and every weight. See
+`examples/equinox/modules.py`.
+
+### Loops and implicit solves
+
+`lax.scan` becomes `Noether.iterate`, whose induction lifts a one-step invariant to any number of
+steps; the carry may hold several arrays. `lax.while_loop` runs `iterate` for an opaque number of
+steps. Noether proves nothing about termination, so a theorem about a loop holds after however
+many steps it takes, and an invariant of the body is all it needs: an adaptive loop to `t_target`
+conserves `sum(E)` because each step does.
+
+`lax.custom_root` is opaque: the theorem is about any value the solver returns, converged or not.
+An implicit step that takes the gas's energy change as the radiation's residual conserves total
+energy whatever the solver returns. See `examples/multiphysics/radhydro.py`.
+
+### Gradients, checkpoints and rewrites
+
+`AdjointCorrect` checks a hand-written backward pass. With `against=` the plain kernel, the
+forward derivative comes from it and the reverse one from the decorated kernel, so a
+`@jax.custom_vjp` rule with a stray factor of 1/2 fails. `RematEquivalent(to=plain)` proves a
+`jax.checkpoint` kernel equal to the plain one, primal and pullback both.
+
+`Equivalent(to=ref)` proves a fused, tiled or hand-optimised kernel equal to a clean reference.
+Prove the physics once on the reference; `Noether.transfer_conserves`, `transfer_equivariant` and
+`transfer_preserves` carry each theorem to every kernel proved equivalent to it.
+
+`Stage(fn, state="u", params=("dt", ...))` separates a step's flowing state from its read-only
+parameters. `strang(A, B)` builds `A(dt/2) ∘ B(dt) ∘ A(dt/2)`, and `strang5(R, K, D)` the
+five-stage multiphysics split. See `examples/leanncd/showcase.py`.
+
 ### In CI
 
 Results are cached in `.noether/cache.json`, keyed on the generated statement, the
@@ -235,6 +294,9 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `Dissipative(of=u)` | `Σ u f(u) ≤ 0` — a diffusion operator never adds energy `Σ u²` |
 | `SummationByParts(of=u, adjoint=g)` | `Σ f(u) v = -Σ u g(v)` — forward and backward differences |
 | `CorrectDerivative(of=g, wrt=x)` | the kernel is `dg/dx` — a hand-coded flux Jacobian or stiffness |
+| `AdjointCorrect(wrt=x, against=g)` | `⟨J v, w⟩ = ⟨v, Jᵀ w⟩` — the kernel's reverse-mode rule, a hand-written `custom_vjp` included, is the adjoint of `g`'s forward derivative |
+| `RematEquivalent(to=g, wrt=x)` | `f = g`, and their pullbacks agree — a `jax.checkpoint` kernel computes what the plain one does, gradients included |
+| `Equivalent(to=g)` | `f(x) = g(x)` — a fused or rewritten kernel is its reference, so the reference's theorems carry over |
 | `Custom(build=...)` | anything the above cannot say |
 | `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant`, including a mirror of several fields |
 
@@ -313,6 +375,14 @@ proves that a staggered leapfrog with losses split between the new field and the
 `½ eᵀMe + ½ b⁻ᵀN b⁺ + (dt/4) eᵀ(P − Q)e` up to exactly the midpoint loss and a source's work,
 that this bounds E under the Courant condition, and that the condition is sharp.
 
+`Crown.lean` and `NeuralLimiterShape.lean` certify a trained network: a 1→8→1 ReLU flux limiter
+for flux-limited radiation diffusion, with its weights written out exactly. Splitting its input
+at the ReLU knots proves it positive. From there they prove the diffusion coefficient positive,
+the limiter at most 1/3, the flux below `c E`, the limiter non-increasing and its flux factor
+non-decreasing in `R`, and the Eddington factor at most 1. They also prove the network misses
+the diffusion limit: `λ(0)` falls short of 1/3 by a factor `1 + 167/524288`. See
+`examples/multiphysics/NEURAL_FLD.md`.
+
 `assume=[lambda k: noether.ge(k, 0.0)]` declares hypotheses. They appear on the
 generated theorem *and* in the ledger, because a proof that silently leans on a
 forgotten assumption is the classic way to fool yourself.
@@ -367,7 +437,7 @@ a periodic grid".
 **Time loops come free.** `lax.scan` lowers to `Noether.iterate`, whose induction
 principle lifts a one-step invariant to the whole loop. Proving a 1000-step
 simulation conserves costs the same as proving one step — the induction does not
-care how many there are.
+care how many there are. `lax.while_loop` gets the same induction over an opaque step count.
 
 **A kernel that calls a proved kernel is proved from that kernel's theorems.** If
 `two_steps` calls `upwind`, and `upwind` has its own `@prove`, then `two_steps`'s
@@ -405,8 +475,9 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **80 properties**
-across 72 kernels, and the deliberately broken claims **fail**, as they must: two in
+Working and verified end to end: the example suite proves **127 properties** across 103
+kernels (115 by `noether_auto`, 12 by hand proofs in `Noether/Proofs/`), and the 42 deliberately
+broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
 in `examples/accuracy/`, a leapfrog that conserves the true energy in
@@ -415,7 +486,10 @@ a moving contact whose energy flux drops the kinetic energy in `examples/finite_
 a NumPy upwind step with an outflow boundary in `examples/numpy/`, and forward Euler on a
 decay source, claimed positive for every step size, in `examples/positivity/`, and a control
 beside each structural identity in `examples/structure/` and each property in
-`examples/analysis/`. A verifier that
+`examples/analysis/`, an Euler step summed in another order, which is not mirror-symmetric in
+floats, in `examples/float/`, a `custom_vjp` with a wrong backward pass in `examples/leanncd/`,
+and a radiation step that heats the gas with the wrong sign and a neural limiter claimed
+to keep its Eddington factor at least 1/3 in `examples/multiphysics/`. A verifier that
 proves everything proves nothing, so the negative controls are part of the
 contract.
 
@@ -424,22 +498,25 @@ Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
 structural identities, from `Invariant` to `Distribution`, are exercised by
 `examples/structure/`, each with a claim that must fail beside it, and the analysis properties,
 from `Bounded` to `CorrectDerivative`, by `examples/analysis/`. `Accurate` is exercised by
-`examples/accuracy/`. Implemented but not yet covered
+`examples/accuracy/`, `Rounded` by `examples/float/` and `examples/multiphysics/`, and
+`AdjointCorrect`, `RematEquivalent`, `Equivalent` and `strang` by `examples/leanncd/`.
+Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
 
 Known limits — all of them hard errors with a hint, never silent
 approximations:
 
-- reductions must be to a scalar (partial-axis reductions are rejected)
-- `jnp.roll` lowers on the first two axes only (`Tensor.roll0`, `Tensor.roll1`); a stencil along
-  a third axis needs a fixed patch under `noether.unrolled`
+- a reduction is to a scalar, or a sum over some axes; a partial `max`, `min` or product is
+  rejected
+- `jnp.roll` lowers on the first four axes (`Tensor.roll0` to `Tensor.roll3`); a stencil along
+  a fifth axis needs a fixed patch under `noether.unrolled`
 - integer *arrays* have no Lean model (integer scalars are modelled as reals)
-- `while_loop` is unsupported (it needs a termination argument)
 - closed-over constant arrays must be passed as arguments instead
-- `scan` carries must be a single tensor
+- a `scan` returns its carry only (no stacked per-step outputs), and runs forward
 
 `tests/` holds regression tests (`pytest tests`): `pow`'s domain, grid rolls, composition,
-the NumPy front end, and the cache, `expect_fail`, drift check and CI output. The negative
+the NumPy front end, Equinox modules, float theorems, the LeanNCD and multiphysics features,
+source locations, and the cache, `expect_fail`, drift check and CI output. The negative
 controls in `broken.py` carry `expect_fail`, so `noether check examples` fails if one ever
 proves. The rest of the suite is the main outstanding work.
 
@@ -455,6 +532,8 @@ noether/            the Python library
 lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
   Noether/Float/      the rounding model the float theorems are stated over
   NoetherFloat.lean   IEEE formats from FloatLib, and binary32 counterexamples
+  Noether/Library/    theorems about schemes in general: accuracy, leapfrog, a certified
+                      neural flux limiter
   Noether/Generated/  emitted statements — committed, reviewable in diffs
   Noether/Proofs/     hand-written proofs — never regenerated
 examples/           finite volume (1D, a periodic 2D grid with constrained transport, and a
@@ -469,7 +548,10 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     fluxes, steady states, kept constraints, partitions of unity),
                     analysis/ (bounds, invariant regions, monotone steps, self-adjoint,
                     dissipative and summation-by-parts operators, hand-coded derivatives),
-                    float/ (drift bounds, exact positivity, mirror symmetry of an Euler step)
+                    float/ (drift bounds, exact positivity, mirror symmetry of an Euler step),
+                    equinox/ (equinox.Module models as arguments), leanncd/ (adjoints, checkpoints,
+                    rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
+                    with an unconverged solver, and a certified neural flux limiter)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the
