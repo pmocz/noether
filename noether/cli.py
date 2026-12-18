@@ -14,6 +14,7 @@ from pathlib import Path
 from . import __version__, lean_eval
 from .api import KernelSpec, registry
 from .check import Checker
+from .report import Status
 from .errors import LeanNotFound, NoetherError
 from .lean.project import (
     LibraryDiff,
@@ -113,17 +114,40 @@ def cmd_check(args) -> int:
     return exit_code(results)
 
 
+def _print_drift(path: Path, text: str, limit: int = 120) -> None:
+    """The committed module against what Noether generates now, as a unified diff: on a CI
+    runner, the only place the regenerated text can be seen."""
+    import difflib
+
+    name = os.path.relpath(path)
+    old = path.read_text().splitlines(keepends=True) if path.exists() else []
+    diff = list(difflib.unified_diff(old, text.splitlines(keepends=True), f"{name} (committed)", f"{name} (generated)"))
+    for line in diff[:limit]:
+        print(line, end="" if line.endswith("\n") else "\n")
+    if len(diff) > limit:
+        print(f"... {len(diff) - limit} more diff line(s)")
+
+
 def cmd_emit(args) -> int:
     kernels = _load(args.paths)
     checker = Checker.create(use_cache=False, frozen=args.check)
     results = checker.check(kernels, emit_only=True, verbose=args.verbose)
     if args.check:
+        # A kernel that could not be generated is not checked: saying it matches would hide it.
+        errors = [r for r in results if r.status == Status.ERROR]
+        for r in errors:
+            print(f"{r.kernel}: {r.property_name}: not generated: {r.detail}")
+        if errors and not checker.drifted:
+            return 1
         if not checker.drifted:
             print(f"the generated statements of {len(kernels)} kernel(s) match the committed ones")
             return 0
         print("these generated modules differ from the committed ones:")
         for path in checker.drifted:
             print(f"  {os.path.relpath(path)}")
+        for path in checker.drifted:
+            print()
+            _print_drift(path, checker.regenerated.get(path, ""))
         print(
             "What the kernels prove has changed. Run `noether emit` on the same paths, "
             "review the diff, and commit it."

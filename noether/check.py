@@ -96,6 +96,8 @@ class Checker:
     #: that differ are collected in `drifted`. Implies an emit-only run.
     frozen: bool = False
     drifted: list[Path] = field(default_factory=list)
+    #: What each drifted module would now read, for the diff `noether emit --check` prints.
+    regenerated: dict[Path, str] = field(default_factory=dict)
     _library: str | None = None
     #: Each checked kernel's `_Callee`, by kernel name, for the kernels that call it.
     _callees: dict[str, _Callee] = field(default_factory=dict)
@@ -395,6 +397,7 @@ class Checker:
             path = self.project.generated_file(module)
             if not path.exists() or path.read_text() != text:
                 self.drifted.append(path)
+                self.regenerated[path] = text
         else:
             path = self.project.write_generated(module, text)
 

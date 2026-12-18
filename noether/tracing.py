@@ -35,6 +35,12 @@ def signature_specs(fn: Callable) -> dict[str, ArraySpec]:
 
 
 def source_of(fn: Callable) -> str:
+    """Where ``fn`` is written, as ``file:line``. A decorator such as ``jax.checkpoint`` wraps
+    the function: the source is the function it wraps, not the wrapper's file in JAX."""
+    try:
+        fn = inspect.unwrap(fn)
+    except ValueError:  # pragma: no cover - a cycle of __wrapped__
+        pass
     try:
         f = inspect.getsourcefile(fn) or "<unknown>"
         _, line = inspect.getsourcelines(fn)

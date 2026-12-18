@@ -21,7 +21,7 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 8000
 
 /-- `adjoint correct wrt v`
-    Source: <unknown>
+    Source: examples/leanncd/showcase.py
 -/
 theorem custom_vjp_kinetic_adjoint_v {n : ℕ} (v : Tensor [n]) (rho : Tensor [n]) (v_tan : Tensor [n]) (cotan : Tensor [n]) :
     (Tensor.sum ((((Tensor.replicate (0.5 : ℝ)) * rho) * (v_tan * ((Tensor.replicate (2 : ℝ)) * v))) * cotan)) = (Tensor.sum (v_tan * ((rho * v) * cotan))) := by
@@ -30,4 +30,4 @@ theorem custom_vjp_kinetic_adjoint_v {n : ℕ} (v : Tensor [n]) (rho : Tensor [n
 
 end Noether.Generated
 
--- kernel source: <unknown>
+-- kernel source: examples/leanncd/showcase.py

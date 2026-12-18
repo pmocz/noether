@@ -62,14 +62,14 @@ set_option maxRecDepth 8000
   t11
 
 /-- `primal equivalent to uncheckpointed_advect`
-    Source: .venv/lib/python3.13/site-packages/jax/_src/traceback_util.py
+    Source: examples/leanncd/showcase.py
 -/
 theorem checkpointed_advect_remat_primal_uncheckpointed_advect {n : ℕ} (u : Tensor [n]) (c : ℝ) :
     ((checkpointed_advect u c) : Tensor [n]) = ((uncheckpointed_advect u c) : Tensor [n]) := by
   noether_auto
 
 /-- `pullback equivalent to uncheckpointed_advect wrt u`
-    Source: .venv/lib/python3.13/site-packages/jax/_src/traceback_util.py
+    Source: examples/leanncd/showcase.py
 -/
 theorem checkpointed_advect_remat_vjp_uncheckpointed_advect {n : ℕ} (u : Tensor [n]) (c : ℝ) (cotan : Tensor [n]) :
     ((checkpointed_advect_remat_vjp_uncheckpointed_advect_remat2 c cotan) : Tensor [n]) = (((((cotan + ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) + (Tensor.roll (Tensor.map (fun x => -x) ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) (-1 : ℤ))) + ((Tensor.replicate c) * (Tensor.map (fun x => -x) ((cotan + ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) + (Tensor.roll (Tensor.map (fun x => -x) ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) (-1 : ℤ)))))) + (Tensor.roll (Tensor.map (fun x => -x) ((Tensor.replicate c) * (Tensor.map (fun x => -x) ((cotan + ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) + (Tensor.roll (Tensor.map (fun x => -x) ((Tensor.replicate c) * (Tensor.map (fun x => -x) cotan))) (-1 : ℤ)))))) (-1 : ℤ))) : Tensor [n]) := by
@@ -78,4 +78,4 @@ theorem checkpointed_advect_remat_vjp_uncheckpointed_advect {n : ℕ} (u : Tenso
 
 end Noether.Generated
 
--- kernel source: .venv/lib/python3.13/site-packages/jax/_src/traceback_util.py
+-- kernel source: examples/leanncd/showcase.py
