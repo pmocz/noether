@@ -94,7 +94,7 @@ from .unroll import unrolled
 from .typing import Bool, Int, Real
 from .validate import validate
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 #: Reductions usable as the ``R`` in ``Conserves(R)``.
 sum = _jnp.sum
