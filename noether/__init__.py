@@ -69,6 +69,7 @@ from .spec import (
     Preserves,
     Property,
     Rounded,
+    ErrorBound,
     ThermoConsistent,
     and_,
     at,
@@ -92,6 +93,7 @@ from .spec import (
 from .tracing import trace
 from .unroll import unrolled
 from .typing import Bool, Int, Real
+from .roundoff import error_bound
 from .validate import validate
 
 __version__ = "0.2.0"
@@ -149,6 +151,7 @@ __all__ = [
     "ProofFailure",
     "Property",
     "Rounded",
+    "ErrorBound",
     "ThermoConsistent",
     "Real",
     "Result",
@@ -190,4 +193,5 @@ __all__ = [
     "theorem",
     "trace",
     "validate",
+    "error_bound",
 ]

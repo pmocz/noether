@@ -288,6 +288,8 @@ def _build_float_theorem(obligation: Obligation) -> LeanTheorem:
     func = obligation.func
     if obligation.rounding == "mirror":
         return _build_mirror_theorem(obligation)
+    if obligation.rounding == "error":
+        return _build_error_theorem(obligation)
     side = collect_side_conditions(obligation)
     if side:
         raise NoetherError(
@@ -325,6 +327,25 @@ def _build_float_theorem(obligation: Obligation) -> LeanTheorem:
         side_conditions=(),
         obligation=obligation,
         tactic=tactic,
+    )
+
+
+def _build_error_theorem(obligation: Obligation) -> LeanTheorem:
+    """``Near (k_fl_err fmt x) (k_fl fmt x) (k x)``: the float result is within the radius
+    Noether computes of the exact one, entry by entry, for every format and input."""
+    from .error_bound import error_bound
+
+    thm = error_bound(obligation.func, obligation.name)
+    statement = (
+        f"theorem {obligation.name} {thm.statement_binders} :\n{INDENT}{INDENT}{thm.conclusion}"
+    )
+    return LeanTheorem(
+        name=obligation.name,
+        statement=statement,
+        defs=thm.defs,
+        side_conditions=(),
+        obligation=obligation,
+        tactic=thm.tactic,
     )
 
 

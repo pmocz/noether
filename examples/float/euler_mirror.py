@@ -22,7 +22,7 @@ and not the same way in every cell, so a jitted step can break the symmetry.
 import jax.numpy as jnp
 
 import noether
-from noether import Equivariant, Rounded
+from noether import Equivariant, ErrorBound, Rounded
 
 SHAPES = {"rho": "n", "mom": "n", "en": "n", "gamma": (), "dt_dx": ()}
 
@@ -43,7 +43,7 @@ def _primitives(rho, mom, en, gamma):
     return v, p, a
 
 
-@noether.prove(Rounded(MIRROR), shapes=SHAPES)
+@noether.prove(Rounded(MIRROR), ErrorBound(), shapes=SHAPES)
 def llf_euler_step(rho, mom, en, gamma, dt_dx):
     """One Rusanov step for (density, momentum, energy) on a periodic grid."""
     v, p, a = _primitives(rho, mom, en, gamma)

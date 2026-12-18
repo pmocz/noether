@@ -764,3 +764,54 @@ class Rounded(Property):
                 symmetry=signs,
             )
         ]
+
+
+@dataclass
+class ErrorBound(Property):
+    """The kernel's float result is close to its exact result, with a bound Noether computes.
+
+    The theorem compares the kernel's float semantics with its real-number semantics, entry by
+    entry, for every binary format and every input::
+
+        |k_fl(x)[i] - k(x)[i]| <= k_fl_err(x)[i]
+
+    ``k_fl_err`` is a *running* error bound: the float computation again, with every inexact
+    value followed by a radius. Each rounding adds ``u |y| + eta`` at its exact result ``y``;
+    errors already in the operands are carried through: added by ``+`` and ``-``, scaled by
+    the other operand by ``*``, divided by what is left of the denominator by ``/``.
+    ``noether.error_bound(kernel)`` evaluates it at given inputs.
+
+    No input needs to be a float, and the claim needs no assumption, with one exception: a
+    division by a value the two runs may disagree on needs that value further from zero than
+    its radius. The theorem then has the hypothesis ``k_fl_safe fmt x``, which the evaluator
+    checks too. A condition on inexact values (``where(v > 0, ...)``) may pick different
+    branches in the two runs; the radius then pays for the gap between the branches.
+
+    Covered: ``+``, ``-``, ``*``, ``/``, ``sqrt`` and squares, which round; ``neg``, ``abs``,
+    ``max``, ``min`` and ``select``; and roll, flip, broadcast and transpose, which move
+    entries. Not modelled, as for every float claim: overflow, fused multiply-adds and
+    flush-to-zero; and no loops or reductions yet.
+    """
+
+    key: str = "error_bound"
+
+    def describe(self):
+        return "in floats: within its error bound"
+
+    def obligations(self, fn, specs, source):
+        from ..tracing import trace
+        from ..typing import flatten_specs
+
+        kernel = trace(fn, specs)
+        return [
+            Obligation(
+                name=f"{fn.__name__}_fl_error_bound",
+                property_name=self.describe(),
+                func=kernel,
+                hypotheses=(),
+                conclusion=P.Conj(()),
+                specs=flatten_specs(specs),
+                source=source,
+                rounding="error",
+            )
+        ]

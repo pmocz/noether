@@ -100,6 +100,33 @@ once, as NumPy and eager JAX run it. A jitted kernel need not be that program: X
 CPU code fuses some multiply-adds into one rounding, and not the same way in every cell, so a
 jitted Euler step breaks the mirror symmetry the op-by-op one keeps. See `examples/float/`.
 
+`ErrorBound()` bounds the whole gap between the two semantics, entry by entry. For every format
+and every input,
+
+```
+|k_fl(x)[i] - k(x)[i]| ≤ k_fl_err(x)[i]
+```
+
+where `k_fl_err` is a running error bound Noether computes from the kernel: the float
+computation again, each inexact value followed by a radius. A rounding adds `u |y| + η` at its
+exact result `y`; the errors already in the operands are carried through each operation, added
+by `+` and `-`, scaled by the other operand by `*`, divided by what is left of the denominator
+by `/`. The proof is one lemma of `Noether/Float/Error.lean` per binding, so it needs no
+`noether_auto` search and scales with the kernel: the three-field Rusanov Euler step in
+`examples/float/euler_mirror.py` is 95 lemmas and two seconds. No input need be a float and no
+assumption is needed, except that a denominator the two runs may disagree on stays further from
+zero than its radius, which the theorem then takes as a hypothesis (`k_fl_safe`). A condition
+on computed values (`where(dl * dr > 0, ...)`) may go the other way in the exact run; where the
+computed comparison has room to spare it cannot, and elsewhere the radius pays for the gap
+between the branches.
+
+`noether.error_bound(kernel, fmt="float32")(*args)` evaluates the bound at actual inputs and
+returns the float result with its radius. On the examples the actual float32 error reaches
+25% to 98% of the radius, and the radius is about `2u` relative on the Euler step: a running
+bound is small exactly when the computation is well conditioned. An exact theorem then carries
+over: `Near.drift` turns a conservation law of `k` into a drift bound for `k_fl`, and
+`Near.ge_sub` a lower bound into one less the radius.
+
 There is a second trusted layer: the **primitive model**. Noether asserts,
 without proof, that its `mul` means what `lax.mul_p` means. `noether validate`
 tests it in two steps. It runs the lowered IR against JAX on random inputs *and
@@ -299,6 +326,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `Equivalent(to=g)` | `f(x) = g(x)` — a fused or rewritten kernel is its reference, so the reference's theorems carry over |
 | `Custom(build=...)` | anything the above cannot say |
 | `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant`, including a mirror of several fields |
+| `ErrorBound()` | every entry of the float result is within a computed radius of the exact result, for every format and input |
 
 The structural properties accept a kernel that returns several fields as a tuple, as a Riemann
 solver or a two-variable integrator does, and compare field by field. A function they take
@@ -475,8 +503,8 @@ possible failure mode.
 
 ## Status
 
-Working and verified end to end: the example suite proves **127 properties** across 103
-kernels (115 by `noether_auto`, 12 by hand proofs in `Noether/Proofs/`), and the 42 deliberately
+Working and verified end to end: the example suite proves **133 properties** across 108
+kernels (121 by Noether's own proofs, 12 by hand proofs in `Noether/Proofs/`), and the 42 deliberately
 broken claims **fail**, as they must: two in
 `examples/finite_volume/broken.py`, `ideal_gas_wrong_sign`, `quartic_fields`'s energy
 equation and sound speed, which hold only at gamma = 4/3, stencils claimed one order too high
@@ -498,7 +526,8 @@ Exercised by the examples: `Conserves`, `Equivariant`, `Linear`, `Preserves`.
 structural identities, from `Invariant` to `Distribution`, are exercised by
 `examples/structure/`, each with a claim that must fail beside it, and the analysis properties,
 from `Bounded` to `CorrectDerivative`, by `examples/analysis/`. `Accurate` is exercised by
-`examples/accuracy/`, `Rounded` by `examples/float/` and `examples/multiphysics/`, and
+`examples/accuracy/`, `Rounded` by `examples/float/` and `examples/multiphysics/`, `ErrorBound`
+by `examples/float/`, and
 `AdjointCorrect`, `RematEquivalent`, `Equivalent` and `strang` by `examples/leanncd/`.
 Implemented but not yet covered
 by a worked example: `MaximumPrinciple`, `Idempotent`.
@@ -515,7 +544,8 @@ approximations:
 - a `scan` returns its carry only (no stacked per-step outputs), and runs forward
 
 `tests/` holds regression tests (`pytest tests`): `pow`'s domain, grid rolls, composition,
-the NumPy front end, Equinox modules, float theorems, the LeanNCD and multiphysics features,
+the NumPy front end, Equinox modules, float theorems and error bounds, the LeanNCD and
+multiphysics features,
 source locations, and the cache, `expect_fail`, drift check and CI output. The negative
 controls in `broken.py` carry `expect_fail`, so `noether check examples` fails if one ever
 proves. The rest of the suite is the main outstanding work.
@@ -548,7 +578,8 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     fluxes, steady states, kept constraints, partitions of unity),
                     analysis/ (bounds, invariant regions, monotone steps, self-adjoint,
                     dissipative and summation-by-parts operators, hand-coded derivatives),
-                    float/ (drift bounds, exact positivity, mirror symmetry of an Euler step),
+                    float/ (drift bounds, exact positivity, mirror symmetry of an Euler step,
+                    forward error bounds),
                     equinox/ (equinox.Module models as arguments), leanncd/ (adjoints, checkpoints,
                     rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
                     with an unconverged solver, and a certified neural flux limiter)
