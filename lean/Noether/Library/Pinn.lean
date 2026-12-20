@@ -256,7 +256,7 @@ theorem hasDerivAt_relu3 (z : ℝ) :
 
 /-- Second-derivative test at an interior local maximum: if `f` has a local max
 at `x₀` with `f''(x₀)` existing, then `f''(x₀) ≤ 0`. -/
-private lemma second_deriv_nonpos_of_isLocalMax
+lemma second_deriv_nonpos_of_isLocalMax
     {f f' : ℝ → ℝ} {x₀ d₂ : ℝ}
     (hmax : IsLocalMax f x₀)
     (hf : ∀ᶠ x in nhds x₀, HasDerivAt f (f' x) x)
@@ -998,7 +998,7 @@ set_option maxRecDepth 200000 in
 private lemma residualGridCheck_true : residualGridCheck 32 16 (1 / 10) = true := by
   native_decide
 
-private lemma grid_locate {n : ℕ} (hn : 0 < n) {v : ℝ} (hv0 : 0 ≤ v) (hv1 : v ≤ 1 / 2) :
+lemma grid_locate {n : ℕ} (hn : 0 < n) {v : ℝ} (hv0 : 0 ≤ v) (hv1 : v ≤ 1 / 2) :
     ∃ i < n, ((i : ℚ) / (2 * n : ℚ) : ℝ) ≤ v ∧ v ≤ (((i + 1 : ℕ) : ℚ) / (2 * n : ℚ) : ℝ) := by
   have hn_pos : (0 : ℝ) < n := by exact_mod_cast hn
   by_cases htop : v = 1 / 2
