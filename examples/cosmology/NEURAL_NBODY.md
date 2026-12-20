@@ -45,15 +45,15 @@ Embedded inside a symplectic Drift–Kick–Drift (DKD) leapfrog step `neural_nb
 
 ## 3. 2D Cosmological Structure-Formation Benchmark
 
-`examples/cosmology/run_cosmo_sim.py` evolves $N = 1024$ dark-matter particles from Zel'dovich Gaussian random field initial conditions for 70 DKD steps on a periodic box, comparing:
+`examples/cosmology/run_cosmo_sim.py` evolves $N = 4096$ dark-matter particles ($64^2$ Zel'dovich Gaussian random field initial conditions) for 70 DKD steps on a periodic box, using an exact 2D spatial cell list for the compact-support neural short-range force:
 
-| Method | Runtime (70 steps) | Speedup vs. $512^2$ PM | Max $|\Delta \mathbf{P}|$ | Small-Scale Clustering |
+| Method | Runtime (70 steps) | Speedup vs. $1024^2$ PM | Max $|\Delta \mathbf{P}|$ | Small-Scale Clustering |
 | --- | ---: | ---: | ---: | --- |
-| **High-Res PM ($512^2$ FFT)** | 58.4 ms | 1.0× | $4.07 \times 10^{-9}$ | Reference |
-| **Coarse PM ($32^2$ FFT)** | 2.7 ms | 21.6× | $2.71 \times 10^{-9}$ | Washes out halos ($k > k_{\mathrm{Nyq}}$) |
-| **Certified Neural-P³M ($32^2 + g_\theta$)** | **26.8 ms** | **2.2×** | **$5.56 \times 10^{-9}$** | **Restores halos & high-$k$ $P(k)$** |
+| **High-Res PM ($1024^2$ FFT)** | 154.5 ms | 1.0× | $2.12 \times 10^{-9}$ | Reference |
+| **Coarse PM ($32^2$ FFT)** | 7.3 ms | 21.2× | $1.46 \times 10^{-9}$ | Washes out halos ($k > k_{\mathrm{Nyq}}$) |
+| **Certified Neural-P³M ($32^2 + g_\theta$)** | **131.6 ms** | **1.2×** | **$4.69 \times 10^{-10}$** | **Restores halos & high-$k$ $P(k)$** |
 
-*(In 3D cosmological runs, the grid cost scales as $N_g^3 \log N_g$, so keeping a coarse PM mesh plus a compact short-range kernel yields an even larger speedup.)*
+*(In 3D cosmological runs, the grid cost scales as $N_g^3 \log N_g$, so keeping a coarse PM mesh plus a compact short-range kernel yields a much larger speedup.)*
 
 ---
 

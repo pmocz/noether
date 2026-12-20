@@ -1,7 +1,7 @@
 """2D Cosmological Structure-Formation N-Body Benchmark:
-Coarse PM (32x32) vs. Certified Neural-P3M (32x32 + Lean-certified g_theta) vs. High-Res PM (256x256).
+Coarse PM (32x32) vs. Certified Neural-P3M (32x32 + Lean-certified g_theta) vs. High-Res PM (1024x1024).
 
-Generates publication-quality 4-panel figure:
+Generates publication-quality figure:
   examples/cosmology/figures/neural_nbody.png
 """
 
@@ -93,19 +93,53 @@ def pm_accel(x, y, m, ng, G_eff=1.0, smooth=0.0):
     return cic_interp(ax_g, x, y, ng), cic_interp(ay_g, x, y, ng)
 
 
-def sr_neural_accel(x, y, m, r_cut, amp):
-    """Exact pairwise short-range acceleration using our Lean-certified neural kernel g_theta(s)."""
-    # Minimum-image periodic separation in [-0.5, 0.5)
-    dx = x[None, :] - x[:, None]
-    dy = y[None, :] - y[:, None]
+_NB_DX = jnp.array([-1, -1, -1, 0, 0, 0, 1, 1, 1], dtype=jnp.int32)
+_NB_DY = jnp.array([-1, 0, 1, -1, 0, 1, -1, 0, 1], dtype=jnp.int32)
+
+
+def sr_neural_accel(x, y, m, nc, amp, max_per_cell=64):
+    """Exact 2D cell-list pairwise short-range acceleration with Lean-certified g_theta(s).
+
+    Cells have width r_cut = 1 / nc, so every pair with r < r_cut lives in the same cell
+    or one of its 8 periodic neighbors. Verified exact whenever max_occ <= max_per_cell.
+    """
+    n = x.shape[0]
+    r_cut = 1.0 / nc
+    cx = jnp.floor((x % 1.0) * nc).astype(jnp.int32) % nc
+    cy = jnp.floor((y % 1.0) * nc).astype(jnp.int32) % nc
+    cid = cx * nc + cy
+    order = jnp.argsort(cid)
+    cid_s = cid[order]
+    xs, ys, ms = x[order], y[order], m[order]
+    counts = jnp.bincount(cid_s, length=nc * nc)
+    starts = jnp.cumsum(counts) - counts
+    slot = jnp.arange(n) - starts[cid_s]
+    max_occ = jnp.max(counts)
+
+    # Scatter into (nc*nc, max_per_cell) cell table (empty slots have mass 0)
+    slot_safe = jnp.minimum(slot, max_per_cell - 1)
+    cell_x = jnp.zeros((nc * nc, max_per_cell), dtype=x.dtype).at[cid_s, slot_safe].set(xs)
+    cell_y = jnp.zeros((nc * nc, max_per_cell), dtype=y.dtype).at[cid_s, slot_safe].set(ys)
+    cell_m = jnp.zeros((nc * nc, max_per_cell), dtype=m.dtype).at[cid_s, slot_safe].set(ms)
+
+    # Gather 9 periodic neighbor cells per particle
+    ncx = (cx[:, None] + _NB_DX[None, :]) % nc
+    ncy = (cy[:, None] + _NB_DY[None, :]) % nc
+    ncid = ncx * nc + ncy
+    nx = cell_x[ncid].reshape(n, 9 * max_per_cell)
+    ny = cell_y[ncid].reshape(n, 9 * max_per_cell)
+    nm = cell_m[ncid].reshape(n, 9 * max_per_cell)
+
+    dx = x[:, None] - nx
+    dy = y[:, None] - ny
     dx = dx - jnp.round(dx)
     dy = dy - jnp.round(dy)
     s = (dx**2 + dy**2) / (r_cut**2)
     # Compact support: s >= 1 -> 0 (continuous since g_theta(1) = 0 is Lean-certified!)
     g = jnp.where(s < 1.0, _sr_kernel(jnp.minimum(s, 1.0)), 0.0)
-    ax = -amp * jnp.sum((m[:, None] * g) * dx, axis=0)
-    ay = -amp * jnp.sum((m[:, None] * g) * dy, axis=0)
-    return ax, ay
+    ax = -amp * jnp.sum((nm * g) * dx, axis=1)
+    ay = -amp * jnp.sum((nm * g) * dy, axis=1)
+    return ax, ay, max_occ
 
 
 def make_zeldovich_ics(n_side=48, seed=42):
@@ -166,22 +200,26 @@ def radial_power_spectrum(rho, n_bins=28):
 def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
     """Run DKD symplectic N-body evolution for `mode` in {'highres', 'coarse', 'neural_p3m'}."""
     G_eff = 1.0
-    r_cut = 2.5 / 32.0
-    # Matched 2D Poisson Green's-function short-range amplitude (coarse 32^2 -> fine 512^2)
-    amp_sr = 7500.0
+    nc_sr = 18  # r_cut = 1 / 18 ~= 1.78 coarse cells
+    max_per_cell = 112
+    # Matched 2D Poisson Green's-function short-range amplitude (coarse 32^2 -> fine 1024^2)
+    amp_sr = 18000.0
 
     @jax.jit
     def step(state):
         x, y, vx, vy = state
         x_m = (x + 0.5 * dt * vx) % 1.0
         y_m = (y + 0.5 * dt * vy) % 1.0
+        max_occ = jnp.array(0, dtype=jnp.int32)
         if mode == "highres":
-            ax, ay = pm_accel(x_m, y_m, m, ng=512, G_eff=G_eff, smooth=1.5 / 512.0)
+            ax, ay = pm_accel(x_m, y_m, m, ng=1024, G_eff=G_eff, smooth=2.0 / 1024.0)
         elif mode == "coarse":
             ax, ay = pm_accel(x_m, y_m, m, ng=32, G_eff=G_eff, smooth=1.2 / 32.0)
         elif mode == "neural_p3m":
             ax_pm, ay_pm = pm_accel(x_m, y_m, m, ng=32, G_eff=G_eff, smooth=1.2 / 32.0)
-            ax_sr, ay_sr = sr_neural_accel(x_m, y_m, m, r_cut=r_cut, amp=amp_sr)
+            ax_sr, ay_sr, max_occ = sr_neural_accel(
+                x_m, y_m, m, nc=nc_sr, amp=amp_sr, max_per_cell=max_per_cell
+            )
             ax, ay = ax_pm + ax_sr, ay_pm + ay_sr
         else:
             raise ValueError(mode)
@@ -189,22 +227,26 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
         vy_n = vy + dt * ay
         x_n = (x_m + 0.5 * dt * vx_n) % 1.0
         y_n = (y_m + 0.5 * dt * vy_n) % 1.0
-        return (x_n, y_n, vx_n, vy_n)
+        return (x_n, y_n, vx_n, vy_n), max_occ
 
     # Warmup JIT
     st = (x0, y0, vx0, vy0)
-    st = step(st)
+    st, _ = step(st)
     jax.block_until_ready(st[0])
 
     # Timed run
     st = (x0, y0, vx0, vy0)
     p0 = (float(jnp.sum(m * vx0)), float(jnp.sum(m * vy0)))
-    max_dp = 0.0
+    peak_occ = 0
     t0 = time.perf_counter()
     for _ in range(n_steps):
-        st = step(st)
+        st, occ = step(st)
+        if mode == "neural_p3m":
+            peak_occ = max(peak_occ, int(occ))
     jax.block_until_ready(st[0])
     elapsed = time.perf_counter() - t0
+    if mode == "neural_p3m" and peak_occ > max_per_cell:
+        raise RuntimeError(f"Cell capacity exceeded: peak_occ={peak_occ} > {max_per_cell}")
     pf = (float(jnp.sum(m * st[2])), float(jnp.sum(m * st[3])))
     max_dp = float(np.hypot(pf[0] - p0[0], pf[1] - p0[1]))
     return st, elapsed, max_dp
@@ -213,16 +255,16 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
 def main():
     from scipy.ndimage import gaussian_filter
 
-    x0, y0, vx0, vy0, m = make_zeldovich_ics(n_side=32, seed=42)
+    x0, y0, vx0, vy0, m = make_zeldovich_ics(n_side=64, seed=42)
     print(f"Running 2D cosmological N-body (N={len(x0)} particles, 70 DKD steps)...")
 
     st_hi, t_hi, dp_hi = run_sim("highres", x0, y0, vx0, vy0, m)
     st_co, t_co, dp_co = run_sim("coarse", x0, y0, vx0, vy0, m)
     st_nn, t_nn, dp_nn = run_sim("neural_p3m", x0, y0, vx0, vy0, m)
 
-    print(f"  High-Res PM (512^2):   {t_hi*1e3:6.1f} ms  |dP|={dp_hi:.2e}")
+    print(f"  High-Res PM (1024^2):  {t_hi*1e3:6.1f} ms  |dP|={dp_hi:.2e}")
     print(f"  Coarse PM   (32^2):    {t_co*1e3:6.1f} ms  |dP|={dp_co:.2e}")
-    print(f"  Certified Neural-P3M:  {t_nn*1e3:6.1f} ms  |dP|={dp_nn:.2e}  (speedup vs 512^2: {t_hi/t_nn:.1f}x)")
+    print(f"  Certified Neural-P3M:  {t_nn*1e3:6.1f} ms  |dP|={dp_nn:.2e}  (speedup vs 1024^2: {t_hi/t_nn:.1f}x)")
 
     # Deposit final density onto 128x128 diagnostic grid
     rho_hi = np.asarray(cic_deposit(st_hi[0], st_hi[1], m, 128))
@@ -233,10 +275,10 @@ def main():
     _, pk_co = radial_power_spectrum(rho_co)
     _, pk_nn = radial_power_spectrum(rho_nn)
 
-    # Smooth slightly for clean visual rendering of filaments & halos
-    vis_hi = gaussian_filter(rho_hi, sigma=1.1, mode="wrap")
-    vis_co = gaussian_filter(rho_co, sigma=1.1, mode="wrap")
-    vis_nn = gaussian_filter(rho_nn, sigma=1.1, mode="wrap")
+    # Smooth slightly for clean, continuous cosmic-web rendering (no discrete particle dots)
+    vis_hi = gaussian_filter(rho_hi, sigma=1.35, mode="wrap")
+    vis_co = gaussian_filter(rho_co, sigma=1.35, mode="wrap")
+    vis_nn = gaussian_filter(rho_nn, sigma=1.35, mode="wrap")
 
     # Exact short-range kernel for Panel 2
     sg = np.linspace(0.0, 1.0, 300)
@@ -253,7 +295,7 @@ def main():
         [
             (vis_co, f"1a. Coarse PM ($32^2$)\n{t_co*1e3:.1f} ms — smeared halos"),
             (vis_nn, f"1b. Certified Neural-P³M ($32^2 + g_\\theta$)\n{t_nn*1e3:.1f} ms ({t_hi/t_nn:.1f}× faster) — sharp halos"),
-            (vis_hi, f"1c. High-Res Reference PM ($512^2$)\n{t_hi*1e3:.1f} ms — ground truth"),
+            (vis_hi, f"1c. High-Res Reference PM ($1024^2$)\n{t_hi*1e3:.1f} ms — ground truth"),
         ]
     ):
         ax = fig.add_subplot(gs[0, col])
@@ -285,7 +327,7 @@ def main():
 
     # Bottom-middle: Matter Power Spectrum P(k)
     ax_p = fig.add_subplot(gs[1, 1])
-    ax_p.loglog(kc / (2 * np.pi), pk_hi, "k-", lw=2.2, label="High-Res PM ($512^2$)")
+    ax_p.loglog(kc / (2 * np.pi), pk_hi, "k-", lw=2.2, label="High-Res PM ($1024^2$)")
     ax_p.loglog(kc / (2 * np.pi), pk_nn, "-", color="#ff6b35", lw=2.0, label="Certified Neural-P³M")
     ax_p.loglog(kc / (2 * np.pi), pk_co, ":", color="#3b82f6", lw=2.0, label="Coarse PM ($32^2$)")
     ax_p.axvline(16.0, color="gray", linestyle="--", lw=0.9, alpha=0.7)
@@ -311,7 +353,7 @@ def main():
         "✓  Exact DKD time-reversibility  (∀ N)\n"
         "─────────────────────────────────────────\n"
         f"Live sim (N={len(x0)}, 70 steps):  |ΔP| = {dp_nn:.1e}\n"
-        f"Speedup vs. 512² PM:  {t_hi / t_nn:.1f}×  (2D)"
+        f"Speedup vs. 1024² PM:  {t_hi / t_nn:.1f}×  (2D)"
     )
     ax_b.text(
         0.04,
