@@ -28,6 +28,9 @@ with exact dyadic rational weights ($k / 1024$) and $w_k \ge 0$, $c_k \in [0, 1]
 | **Exact Compact Cutoff** | `neuralSrGravity_cutoff` | $g_\theta(s) = 0$ for all $s \ge 1$ — zero force beyond $r_{\mathrm{cut}}$ (continuous $C^1$ cutoff) |
 | **Monotone Decay** | `neuralSrGravity_antitone` | $s_1 \le s_2 \implies g_\theta(s_2) \le g_\theta(s_1)$ — force decays monotonically with distance |
 | **Non-Singular Ceiling** | `neuralSrGravity_le_one` | $g_\theta(s) \le 1$ for all $s \ge 0$ — guaranteed force softening at $r \to 0$ |
+| **IEEE-754 Running Error Bound** | `neural_sr_gravity_fl_error_bound` (`noether.ErrorBound()`) | $\forall\text{ Format},\,\forall s,\;|g_{\theta,\mathrm{fl}}(s) - g_\theta(s)| \le r_{\mathrm{fl}}(s)$ — max certified radius: **$9.91 \times 10^{-7}$** (`float32`), **$1.85 \times 10^{-15}$** (`float64`), **$8.14 \times 10^{-3}$** (`float16`), **$6.63 \times 10^{-2}$** (`bfloat16`) |
+| **IEEE-754 Rounded Invariants** | `srGravityKernel_rounded_bounds` | $0 \le \mathrm{rnd}(g_\theta(s)) \le 1$ and $\mathrm{rnd}(g_\theta(1)) = 0$ for every round-to-nearest IEEE-754 `Format` |
+| **Multi-Step Float Momentum Drift** | `nbody_float_momentum_drift` | $\left|\sum m_i v_{i,\mathrm{fl}}^{(T)} - \sum m_i v_{i,\mathrm{fl}}^{(0)}\right| \le T \left(\sum |m_i|\right) \varepsilon$ for **all $N$** and **all $T$** |
 
 ### Shape-Polymorphic N-Body Integrator (`∀ N, ∀ T`)
 

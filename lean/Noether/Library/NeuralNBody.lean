@@ -7,6 +7,7 @@ import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Tactic
 import Noether.Library.Pinn
 import Noether.Axis
+import Noether.Float.Format
 
 /-!
 # Certified Neural Short-Range Gravity & Symplectic Cosmological N-Body Integrator
@@ -391,5 +392,73 @@ theorem tensor_dkd_conserves_lz {N : ℕ} (g : ℝ → ℝ)
   have hhalf : (0.5 : ℝ) * dt_d = dt_d / 2 := by ring
   simp only [hhalf]
   exact h
+
+/-! ## IEEE-754 Floating-Point Bounds (All Formats: binary16, bfloat16, binary32, binary64) -/
+
+/-- **IEEE-754 rounded kernel invariants**: for every round-to-nearest `Format`
+(binary16, bfloat16, binary32, binary64) that represents `1`, the rounded neural
+short-range gravity kernel preserves strict attractiveness (`0 ≤ rnd g_θ(s)`),
+the non-singular ceiling (`rnd g_θ(s) ≤ 1`), and exact cutoff (`rnd g_θ(1) = 0`). -/
+theorem srGravityKernel_rounded_bounds (M : Noether.Float.Format) (h1 : M.Rep 1) :
+    (∀ s : ℝ, 0 ≤ M.rnd (srGravityKernel s)) ∧
+    (∀ s : ℝ, 0 ≤ s → s ≤ 1 → M.rnd (srGravityKernel s) ≤ 1) ∧
+    M.rnd (srGravityKernel 1) = 0 := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro s
+    exact M.rnd_nonneg (srGravityKernel_nonneg s)
+  · intro s hs0 hs1
+    exact M.rnd_le (srGravityKernel_le_one hs0 hs1) h1
+  · rw [srGravityKernel_cutoff, M.rnd_zero]
+
+/-- **Certified Multi-Step Floating-Point Momentum Drift Bound (`∀ N, ∀ T`)**:
+If each floating-point DKD kick step `v_fl (t + 1)` stays within per-step velocity
+rounding radius `ε` of the exact real neural-gravity kick from `v_fl t`, then after
+`T` steps the total linear momentum drift is bounded by `T * (∑ |m_i|) * ε`
+for *all* particle counts `N` and *all* timesteps `T`. -/
+theorem nbody_float_momentum_drift {N : ℕ} (g : ℝ → ℝ) (m : Fin N → ℝ) (dt ε : ℝ)
+    (x_mid y_mid v_fl : ℕ → Fin N → ℝ)
+    (hstep : ∀ t i, |v_fl (t + 1) i - (v_fl t i + dt * accelX g m (x_mid t) (y_mid t) i)| ≤ ε)
+    (T : ℕ) :
+    |(∑ i : Fin N, m i * v_fl T i) - (∑ i : Fin N, m i * v_fl 0 i)| ≤
+      (T : ℝ) * (∑ i : Fin N, |m i|) * ε := by
+  induction T with
+  | zero =>
+    simp
+  | succ T ih =>
+    have hone : |(∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl T i)| ≤
+        (∑ i : Fin N, |m i|) * ε := by
+      have hzero : ∑ i : Fin N, m i * (dt * accelX g m (x_mid T) (y_mid T) i) = 0 := by
+        have : ∑ i : Fin N, m i * (dt * accelX g m (x_mid T) (y_mid T) i) =
+            dt * ∑ i : Fin N, m i * accelX g m (x_mid T) (y_mid T) i := by
+          rw [Finset.mul_sum]
+          refine Finset.sum_congr rfl fun i _ => by ring
+        rw [this, nbody_net_force_x_zero, mul_zero]
+      have hdiff :
+          (∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl T i) =
+          ∑ i : Fin N, m i * (v_fl (T + 1) i - (v_fl T i + dt * accelX g m (x_mid T) (y_mid T) i)) := by
+        have h1 :
+            ∑ i : Fin N, m i * (v_fl (T + 1) i - (v_fl T i + dt * accelX g m (x_mid T) (y_mid T) i)) =
+            (∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl T i) -
+            (∑ i : Fin N, m i * (dt * accelX g m (x_mid T) (y_mid T) i)) := by
+          simp only [← Finset.sum_sub_distrib]
+          refine Finset.sum_congr rfl fun i _ => by ring
+        rw [h1, hzero, sub_zero]
+      rw [hdiff]
+      calc |∑ i : Fin N, m i * (v_fl (T + 1) i - (v_fl T i + dt * accelX g m (x_mid T) (y_mid T) i))|
+          ≤ ∑ i : Fin N, |m i * (v_fl (T + 1) i - (v_fl T i + dt * accelX g m (x_mid T) (y_mid T) i))| :=
+            Finset.abs_sum_le_sum_abs _ _
+        _ = ∑ i : Fin N, |m i| * |v_fl (T + 1) i - (v_fl T i + dt * accelX g m (x_mid T) (y_mid T) i)| := by
+            refine Finset.sum_congr rfl fun i _ => abs_mul _ _
+        _ ≤ ∑ i : Fin N, |m i| * ε := by
+            refine Finset.sum_le_sum fun i _ =>
+              mul_le_mul_of_nonneg_left (hstep T i) (abs_nonneg _)
+        _ = (∑ i : Fin N, |m i|) * ε := by rw [Finset.sum_mul]
+    calc |(∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl 0 i)|
+        = |((∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl T i)) +
+            ((∑ i : Fin N, m i * v_fl T i) - (∑ i : Fin N, m i * v_fl 0 i))| := by ring_nf
+      _ ≤ |(∑ i : Fin N, m i * v_fl (T + 1) i) - (∑ i : Fin N, m i * v_fl T i)| +
+            |(∑ i : Fin N, m i * v_fl T i) - (∑ i : Fin N, m i * v_fl 0 i)| := abs_add_le _ _
+      _ ≤ (∑ i : Fin N, |m i|) * ε + (T : ℝ) * (∑ i : Fin N, |m i|) * ε := add_le_add hone ih
+      _ = ((T + 1 : ℕ) : ℝ) * (∑ i : Fin N, |m i|) * ε := by push_cast; ring
 
 end Noether.Library.NeuralNBody

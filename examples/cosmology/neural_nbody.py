@@ -51,6 +51,7 @@ def _sr_kernel(s):
     Custom(name="attractive", build=lambda fn, s: ([], noether.ge(fn(s), 0.0))),
     Custom(name="cutoff_zero", build=lambda fn, s: ([], noether.eq(fn(1.0), 0.0))),
     Custom(name="bounded", build=lambda fn, s: ([], noether.le(fn(s), 1.0))),
+    noether.ErrorBound(),
     shapes={"s": ()},
     assume=[
         lambda s: noether.ge(s, 0.0),
