@@ -15,12 +15,12 @@ Verified in Lean 4 with zero ``sorry``s via ``Noether.Library.Pinn2D``:
 1. Exact 4-edge Dirichlet boundary conditions (``x = 0, 1`` and ``y = 0, 1``).
 2. Exact 2D reflection symmetries (``x ↔ 1 - x`` and ``y ↔ 1 - y``).
 3. Certified global positivity and ceiling: ``0 ≤ u_θ(x, y) ≤ 1/16`` on ``[0, 1]²``.
-4. Certified global 2D PDE residual: ``|-u_xx - 2 u_yy + 4 u - f| ≤ 3/20`` via a
-   576-cell (``24 × 24``) verified 2D rational interval grid — which, via the
-   machine-checked 2D Elliptic Maximum Principle
+4. Certified global 2D PDE residual: ``|-u_xx - 2 u_yy + 4 u - f| ≤ 1/80`` via a
+   576-cell (``24 × 24``) verified 2D rational affine-arithmetic (``Aff2``) grid —
+   which, via the machine-checked quadratic-barrier 2D Elliptic Maximum Principle
    (``Noether.Library.Pinn2D.elliptic2DPinn_true_solution_error_bound``),
-   guarantees ``|u_θ(x, y) - u_true(x, y)| ≤ 3/80 = 0.0375`` against *every*
-   true ``C^{2,2}`` solution on ``[0, 1]²``.
+   guarantees ``|u_θ(x, y) - u_true(x, y)| ≤ (1/320) y(1-y) ≤ 1/1280 = 0.00078125``
+   (**1.5% of peak**) against *every* true ``C^{2,2}`` solution on ``[0, 1]²``.
 5. Negative control: a 2D PINN missing the ``(1 - y)`` factor fails ``bc_y1``.
 """
 
@@ -108,14 +108,14 @@ def elliptic_2d_pinn(x, y):
 
 
 # ---------------------------------------------------------------------------
-# 2. Certified Global 2D PDE Residual Bound (=> |u_θ - u_true| ≤ 3/80)
+# 2. Certified Global 2D PDE Residual Bound (=> |u_θ - u_true| ≤ 1/1280)
 # ---------------------------------------------------------------------------
 
 
 @noether.prove(
     Custom(
         name="pde_residual_bound",
-        build=lambda fn, x, y: ([], noether.le(jnp.abs(fn(x, y)), noether.exact(3, 20))),
+        build=lambda fn, x, y: ([], noether.le(jnp.abs(fn(x, y)), noether.exact(1, 80))),
     ),
     shapes={"x": (), "y": ()},
     assume=[

@@ -32,12 +32,12 @@ All theorems live in [`lean/Noether/Library/Pinn2D.lean`](../../lean/Noether/Lib
 1. **Exact 4-edge Dirichlet BCs & 2D Reflection Symmetries:** `u_θ = 0` on $x = 0, 1$ and $y = 0, 1$; $u_\theta(1-x, y) = u_\theta(x, y)$ and $u_\theta(x, 1-y) = u_\theta(x, y)$.
 2. **Global Positivity & Ceiling ($0 \le u_\theta(x, y) \le \frac{1}{16}$):** Certified everywhere on $[0, 1]^2$ by a single 1×1 verified rational interval evaluation ($N_\theta \in [0, 1]$).
 3. **Exact $C^{2,2}$ Partial Derivatives:** `HasDerivAt` proofs that the symbolic $\partial_x, \partial_{xx}, \partial_y, \partial_{yy}$ formulas match the true mathematical derivatives everywhere on $\mathbb{R}^2$.
-4. **576-Cell 2D Interval PDE Residual Certificate:** Exploiting both reflection symmetries to halve each axis to $[0, \frac{1}{2}]^2$, Lean verifies a $24 \times 24$ rational interval grid certifying:
-   $$\forall (x, y) \in [0, 1]^2, \qquad \bigl|-\partial_{xx} u_\theta - 2\,\partial_{yy} u_\theta + 4\,u_\theta - f(x, y)\bigr| \le \frac{3}{20} = 0.15$$
-   (worst cell bound: `0.1414 < 0.15`).
-5. **2D Anisotropic Elliptic Maximum Principle (`elliptic2D_error_bound`):** Proved from scratch in Lean + Mathlib using compactness and the 1D second-derivative test in both $x$ and $y$. At any interior maximum $(x_0, y_0) \in (0, 1)^2$ of $e = u_\theta - u_{\text{true}}$, both $e_{xx} \le 0$ and $e_{yy} \le 0$, so $4\,e \le -e_{xx} - 2 e_{yy} + 4 e \le \frac{3}{20}$:
-   $$\forall (x, y) \in [0, 1]^2, \qquad \bigl|u_\theta(x, y) - u_{\mathrm{true}}(x, y)\bigr| \le \frac{3}{80} = 0.0375$$
-   against *every* true $C^{2,2}$ solution $u_{\text{true}}$ of the 2D PDE.
+4. **576-Cell 2D Affine-Arithmetic (`Aff2`) PDE Residual Certificate:** Exploiting both reflection symmetries to halve each axis to $[0, \frac{1}{2}]^2$, Lean verifies a $24 \times 24$ first-order rational affine-arithmetic grid ($c + g_x \xi + g_y \eta \pm e$, eliminating $O(h)$ box-interval cancellation slack — **12× tighter** than box intervals on the exact same grid):
+   $$\forall (x, y) \in [0, 1]^2, \qquad \bigl|-\partial_{xx} u_\theta - 2\,\partial_{yy} u_\theta + 4\,u_\theta - f(x, y)\bigr| \le \frac{1}{80} = 0.0125$$
+   (worst cell bound: `0.01204 < 0.0125`).
+5. **Quadratic-Barrier 2D Anisotropic Elliptic Maximum Principle (`elliptic2D_barrier_error_bound`):** Using the barrier $B(x, y) = \frac{1}{4} y(1-y)$ — which satisfies $-B_{xx} - 2 B_{yy} + 4 B = 1 + y(1-y) \ge 1$ on $[0, 1]^2$ and $0 \le B \le \frac{1}{16}$ — Lean proves from scratch via compactness and the 2D second-derivative test that $|e| \le \frac{\varepsilon}{4} y(1-y) \le \frac{\varepsilon}{16}$ (**4× tighter** than the constant-barrier $\varepsilon / 4$ bound). Combined with `Aff2`, this yields a **48× sharper** global $L^\infty$ certificate:
+   $$\forall (x, y) \in [0, 1]^2, \qquad \bigl|u_\theta(x, y) - u_{\mathrm{true}}(x, y)\bigr| \le \frac{1}{320}\,y(1-y) \le \frac{1}{1280} = 0.00078125$$
+   (**1.5% of peak**!) against *every* true $C^{2,2}$ solution $u_{\text{true}}$ of the 2D PDE.
 
 ---
 
@@ -49,8 +49,8 @@ All theorems live in [`lean/Noether/Library/Pinn2D.lean`](../../lean/Noether/Lib
 | `elliptic_2d_pinn` | `symm_x`, `symm_y` | $u_\theta(1-x, y) = u_\theta(x, y)$, $u_\theta(x, 1-y) = u_\theta(x, y)$ | `✓` Lean |
 | `elliptic_2d_pinn` | `nonnegative` | $\forall (x, y) \in [0,1]^2,\; 0 \le u_\theta(x, y)$ | `✓` Lean (interval) |
 | `elliptic_2d_pinn` | `upper_bound` | $\forall (x, y) \in [0,1]^2,\; u_\theta(x, y) \le \frac{1}{16}$ | `✓` Lean (interval) |
-| `elliptic_2d_pinn_residual` | `pde_residual_bound` | $\forall (x, y) \in [0,1]^2,\; |-u_{xx} - 2u_{yy} + 4u - f| \le \frac{3}{20}$ | `✓` Lean (576 cells) |
-| `Noether.Library.Pinn2D` | `elliptic2DPinn_true_solution_error_bound` | $\forall u_{\text{true}},\; \forall (x, y),\; |u_\theta - u_{\text{true}}| \le \frac{3}{80}$ | `✓` Lean (Elliptic MP) |
+| `elliptic_2d_pinn_residual` | `pde_residual_bound` | $\forall (x, y) \in [0,1]^2,\; |-u_{xx} - 2u_{yy} + 4u - f| \le \frac{1}{80}$ | `✓` Lean (576 `Aff2` cells) |
+| `Noether.Library.Pinn2D` | `elliptic2DPinn_true_solution_error_bound` | $\forall u_{\text{true}},\; \forall (x, y),\; |u_\theta - u_{\text{true}}| \le \frac{1}{1280}$ (1.5% of peak) | `✓` Lean (Barrier MP) |
 | `broken_elliptic_2d_pinn` | `bc_y1` | Missing $(1-y)$ factor (negative control) | `x` expected fail |
 
 ---
