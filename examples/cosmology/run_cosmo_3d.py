@@ -348,16 +348,19 @@ def main():
 
     vmin, vmax = -0.35, 1.15
     panels = [
-        (results[32]["vis_co"], f"1a. 3D Coarse PM ($32^3$)\n$P(k)$ err: {results[32]['err_co']:.1f}%"),
+        (
+            results[32]["vis_co"],
+            f"1a. 3D Coarse PM ($32^3$)\n{results[32]['t_co']*1e3:.0f} ms — $P(k)$ err: {results[32]['err_co']:.1f}%",
+        ),
         (
             results[32]["vis_nn"],
-            f"1b. 3D Neural-P³M ($32^3 + g_\\theta$)\n512× fewer cells ($P(k)$: {results[32]['err_nn']:.1f}%, {results[32]['err_co']/results[32]['err_nn']:.1f}× better)",
+            f"1b. 3D Neural-P³M ($32^3 + g_\\theta$)\n{results[32]['t_nn']*1e3:.0f} ms, 512× fewer cells ($P(k)$: {results[32]['err_nn']:.1f}%)",
         ),
         (
             results[64]["vis_nn"],
-            f"1c. 3D Neural-P³M ($64^3 + g_\\theta$)\n64× fewer cells ($P(k)$: {results[64]['err_nn']:.1f}%, {results[64]['err_co']/results[64]['err_nn']:.1f}× better)",
+            f"1c. 3D Neural-P³M ($64^3 + g_\\theta$)\n{results[64]['t_nn']*1e3:.0f} ms, 64× fewer cells ($P(k)$: {results[64]['err_nn']:.1f}%)",
         ),
-        (vis_hi, "1d. 3D High-Res Reference ($256^3$)\nground truth"),
+        (vis_hi, f"1d. 3D High-Res Reference ($256^3$)\n{t_hi*1e3:.0f} ms — ground truth"),
     ]
     for col, (vis, title) in enumerate(panels):
         ax = fig.add_subplot(gs[0, col])
@@ -427,11 +430,20 @@ def main():
     ax_c.minorticks_off()
     ax_c.set_xlim(13.5, 76)
     ax_c.set_ylim(1.0, 180)
-    ax_c.set_title("3. 3D Scale-Invariant Convergence vs. $256^3$ Ground Truth")
+    ax_c.set_title("3. 3D Scale-Invariant Convergence & Runtime vs. $256^3$ Ground Truth")
     ax_c.set_xlabel("Base 3D PM Mesh Resolution $N_g^3$")
     ax_c.set_ylabel("Mean Relative 3D $P(k)$ Error (%)")
     ax_c.legend(loc="upper right")
     ax_c.grid(alpha=0.25, which="both")
+    ax_c.text(
+        0.03,
+        0.06,
+        f"45 DKD steps ($N=32^3$):  $64^3+g_\\theta$ = {results[64]['t_nn']*1e3:.0f} ms  vs.  $256^3$ Ref = {t_hi*1e3:.0f} ms\n"
+        f"(64× less mesh memory; $|\\Delta \\mathbf{{P}}| = {results[64]['dp_nn']:.1e}$)",
+        transform=ax_c.transAxes,
+        fontsize=7.9,
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="#f8fafc", edgecolor="#94a3b8", lw=0.9),
+    )
 
     fig.suptitle(
         "3D Certified Neural-P³M Cosmological N-Body ($16^3 \\to 64^3$ vs. $256^3$ Ground Truth, Zero Retraining)",
