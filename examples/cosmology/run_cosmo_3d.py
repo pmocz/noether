@@ -20,9 +20,22 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import gaussian_filter
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(__file__))
-from neural_nbody import _sr_kernel  # noqa: E402
+from neural_nbody import B1, B2, W1, W2  # noqa: E402
+
+_W1_NP = np.array(W1, dtype=np.float32)
+_B1_NP = np.array(B1, dtype=np.float32)
+_W2_NP = np.array(W2, dtype=np.float32)
+_B2_NP = np.float32(B2)
+
+
+def _sr_kernel_np(s: np.ndarray) -> np.ndarray:
+    """Exact same Lean-certified 1->8->1 ReLU^2 short-range kernel g_theta(s) in NumPy."""
+    h = np.maximum(s[:, None] * _W1_NP[None, :] + _B1_NP[None, :], np.float32(0.0))
+    om = np.float32(1.0) - s
+    return (om * om) * (_B2_NP + (h * h) @ _W2_NP)
 
 OUT_PATH = os.path.join(os.path.dirname(__file__), "figures", "neural_nbody_3d.png")
 
@@ -115,61 +128,6 @@ def pm_accel_3d(x, y, z, m, ng: int, G_eff: float = 1.0, smooth: float = 0.0, de
     )
 
 
-# 27 periodic neighbor cell offsets in 3D
-_NB3 = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], dtype=np.int32)
-_NB3_DX = jnp.array(_NB3[:, 0])
-_NB3_DY = jnp.array(_NB3[:, 1])
-_NB3_DZ = jnp.array(_NB3[:, 2])
-
-
-def sr_neural_accel_3d(x, y, z, m, nc: int, amp: float, max_per_cell: int):
-    """Exact 3D cell-list short-range acceleration with our Lean-certified g_theta(s)."""
-    n = x.shape[0]
-    r_cut = 1.0 / nc
-    cx = jnp.floor((x % 1.0) * nc).astype(jnp.int32) % nc
-    cy = jnp.floor((y % 1.0) * nc).astype(jnp.int32) % nc
-    cz = jnp.floor((z % 1.0) * nc).astype(jnp.int32) % nc
-    cid = (cx * nc + cy) * nc + cz
-    order = jnp.argsort(cid)
-    cid_s = cid[order]
-    xs, ys, zs, ms = x[order], y[order], z[order], m[order]
-    counts = jnp.bincount(cid_s, length=nc**3)
-    starts = jnp.cumsum(counts) - counts
-    slot = jnp.minimum(jnp.arange(n) - starts[cid_s], max_per_cell - 1)
-    max_occ = jnp.max(counts)
-
-    cell_x = jnp.zeros((nc**3, max_per_cell), dtype=x.dtype).at[cid_s, slot].set(xs)
-    cell_y = jnp.zeros((nc**3, max_per_cell), dtype=y.dtype).at[cid_s, slot].set(ys)
-    cell_z = jnp.zeros((nc**3, max_per_cell), dtype=z.dtype).at[cid_s, slot].set(zs)
-    cell_m = jnp.zeros((nc**3, max_per_cell), dtype=m.dtype).at[cid_s, slot].set(ms)
-
-    ncx = (cx[:, None] + _NB3_DX[None, :]) % nc
-    ncy = (cy[:, None] + _NB3_DY[None, :]) % nc
-    ncz = (cz[:, None] + _NB3_DZ[None, :]) % nc
-    ncid = (ncx * nc + ncy) * nc + ncz
-
-    nx = cell_x[ncid].reshape(n, 27 * max_per_cell)
-    ny = cell_y[ncid].reshape(n, 27 * max_per_cell)
-    nz = cell_z[ncid].reshape(n, 27 * max_per_cell)
-    nm = cell_m[ncid].reshape(n, 27 * max_per_cell)
-
-    dx = x[:, None] - nx
-    dy = y[:, None] - ny
-    dz = z[:, None] - nz
-    dx = dx - jnp.round(dx)
-    dy = dy - jnp.round(dy)
-    dz = dz - jnp.round(dz)
-    s = (dx**2 + dy**2 + dz**2) / (r_cut**2)
-    g = jnp.where(s < 1.0, _sr_kernel(jnp.minimum(s, 1.0)), 0.0)
-    w = nm * g
-    return (
-        -amp * jnp.sum(w * dx, axis=1),
-        -amp * jnp.sum(w * dy, axis=1),
-        -amp * jnp.sum(w * dz, axis=1),
-        max_occ,
-    )
-
-
 def make_zeldovich_ics_3d(n_side: int = 24, seed: int = 42):
     """3D cosmological Zel'dovich Gaussian random field initial conditions."""
     rng = np.random.default_rng(seed)
@@ -233,63 +191,128 @@ def radial_pk_3d(rho, n_bins: int = 24):
 
 
 def run_sim_3d(mode: str, x0, y0, z0, vx0, vy0, vz0, m, base_ng: int = 32, n_steps: int = 45, dt: float = 0.015):
-    """Run 3D symplectic DKD N-body evolution for mode in {'highres', 'coarse', 'neural_p3m'}."""
+    """Run 3D symplectic DKD N-body evolution for mode in {'highres', 'coarse', 'neural_p3m'}.
+
+    For `neural_p3m`, uses a ragged Verlet neighbor list (cKDTree + skin buffer) so the
+    Lean-certified kernel g_theta(s) is evaluated only on active pairs with r < r_cut,
+    enforcing exact Newton's 3rd law by construction.
+    """
     G_eff = 1.0
     nc_sr = max(4, round(18 * base_ng / 32))
+    r_cut = 1.0 / nc_sr
     # Analytical 3D Newtonian scaling: F ~ G m / r^3 * r => amp ~ G / r_cut^3 ~ nc_sr^3
-    amp_sr = 75.0 * (nc_sr**3)
-    max_per_cell = {16: 260, 32: 100, 64: 56}.get(base_ng, 96)
+    amp_sr = np.float32(75.0 * (nc_sr**3))
 
-    @jax.jit
-    def step(st):
-        x, y, z, vx, vy, vz = st
-        xm = (x + 0.5 * dt * vx) % 1.0
-        ym = (y + 0.5 * dt * vy) % 1.0
-        zm = (z + 0.5 * dt * vz) % 1.0
-        occ = jnp.array(0, dtype=jnp.int32)
-        if mode == "highres":
-            ax, ay, az = pm_accel_3d(xm, ym, zm, m, ng=256, G_eff=G_eff, smooth=1.5 / 256.0)
-        elif mode == "coarse":
-            ax, ay, az = pm_accel_3d(xm, ym, zm, m, ng=base_ng, G_eff=G_eff, smooth=1.2 / base_ng)
-        elif mode == "neural_p3m":
-            ax1, ay1, az1 = pm_accel_3d(
-                xm, ym, zm, m, ng=base_ng, G_eff=G_eff, smooth=0.65 / base_ng, deconvolve=True
-            )
-            ax2, ay2, az2, occ = sr_neural_accel_3d(
-                xm, ym, zm, m, nc=nc_sr, amp=amp_sr, max_per_cell=max_per_cell
-            )
-            ax, ay, az = ax1 + ax2, ay1 + ay2, az1 + az2
-        else:
-            raise ValueError(mode)
-        vxn = vx + dt * ax
-        vyn = vy + dt * ay
-        vzn = vz + dt * az
-        xn = (xm + 0.5 * dt * vxn) % 1.0
-        yn = (ym + 0.5 * dt * vyn) % 1.0
-        zn = (zm + 0.5 * dt * vzn) % 1.0
-        return (xn, yn, zn, vxn, vyn, vzn), occ
+    if mode in ("highres", "coarse"):
+        ng = 256 if mode == "highres" else base_ng
+        sm = 1.5 / 256.0 if mode == "highres" else 1.2 / base_ng
 
-    # Warmup JIT
-    st = (x0, y0, z0, vx0, vy0, vz0)
-    st, _ = step(st)
-    jax.block_until_ready(st[0])
+        @jax.jit
+        def step(st):
+            x, y, z, vx, vy, vz = st
+            xm = (x + 0.5 * dt * vx) % 1.0
+            ym = (y + 0.5 * dt * vy) % 1.0
+            zm = (z + 0.5 * dt * vz) % 1.0
+            ax, ay, az = pm_accel_3d(xm, ym, zm, m, ng=ng, G_eff=G_eff, smooth=sm)
+            vxn, vyn, vzn = vx + dt * ax, vy + dt * ay, vz + dt * az
+            xn = (xm + 0.5 * dt * vxn) % 1.0
+            yn = (ym + 0.5 * dt * vyn) % 1.0
+            zn = (zm + 0.5 * dt * vzn) % 1.0
+            return (xn, yn, zn, vxn, vyn, vzn)
 
-    # Timed run
-    st = (x0, y0, z0, vx0, vy0, vz0)
-    p0 = np.array([float(jnp.sum(m * vx0)), float(jnp.sum(m * vy0)), float(jnp.sum(m * vz0))])
-    peak_occ = 0
+        st = (x0, y0, z0, vx0, vy0, vz0)
+        st = step(st)
+        jax.block_until_ready(st[0])
+
+        st = (x0, y0, z0, vx0, vy0, vz0)
+        p0 = np.array([float(jnp.sum(m * vx0)), float(jnp.sum(m * vy0)), float(jnp.sum(m * vz0))])
+        t0 = time.perf_counter()
+        for _ in range(n_steps):
+            st = step(st)
+        jax.block_until_ready(st[0])
+        elapsed = time.perf_counter() - t0
+        pf = np.array([float(jnp.sum(m * st[3])), float(jnp.sum(m * st[4])), float(jnp.sum(m * st[5]))])
+        return st, elapsed, float(np.linalg.norm(pf - p0)), 0
+
+    if mode != "neural_p3m":
+        raise ValueError(mode)
+
+    pm_fn = jax.jit(
+        lambda x, y, z: pm_accel_3d(
+            x, y, z, m, ng=base_ng, G_eff=G_eff, smooth=0.65 / base_ng, deconvolve=True
+        )
+    )
+    # Warmup JIT PM
+    _w = pm_fn(x0, y0, z0)
+    jax.block_until_ready(_w[0])
+
+    n = len(x0)
+    m_np = np.asarray(m, dtype=np.float32)
+    x = np.asarray(x0, dtype=np.float32).copy()
+    y = np.asarray(y0, dtype=np.float32).copy()
+    z = np.asarray(z0, dtype=np.float32).copy()
+    vx = np.asarray(vx0, dtype=np.float32).copy()
+    vy = np.asarray(vy0, dtype=np.float32).copy()
+    vz = np.asarray(vz0, dtype=np.float32).copy()
+    p0 = np.array([float(np.sum(m_np * vx)), float(np.sum(m_np * vy)), float(np.sum(m_np * vz))])
+
+    r_skin = (0.8 if base_ng >= 64 else 0.35) * r_cut
+    inv_rc2 = np.float32(1.0 / (r_cut * r_cut))
+    half_dt = np.float32(0.5 * dt)
+    dt32 = np.float32(dt)
+    one32 = np.float32(1.0)
+    ref_pos = None
+    pairs_i = np.empty(0, dtype=np.int64)
+    pairs_j = np.empty(0, dtype=np.int64)
+    rebuilds = 0
+
     t0 = time.perf_counter()
     for _ in range(n_steps):
-        st, occ = step(st)
-        if mode == "neural_p3m":
-            peak_occ = max(peak_occ, int(occ))
-    jax.block_until_ready(st[0])
+        x = (x + half_dt * vx) % one32
+        y = (y + half_dt * vy) % one32
+        z = (z + half_dt * vz) % one32
+        pos = np.column_stack((x, y, z))
+
+        # Exact Verlet skin criterion: rebuild iff 2 * max_disp >= r_skin
+        need_rebuild = ref_pos is None
+        if not need_rebuild:
+            dp_pos = pos - ref_pos
+            dp_pos -= np.round(dp_pos)
+            max_disp = float(np.sqrt(np.max(np.sum(dp_pos * dp_pos, axis=1))))
+            need_rebuild = (2.0 * max_disp) >= r_skin
+        if need_rebuild:
+            pairs = cKDTree(pos, boxsize=1.0).query_pairs(r_cut + r_skin, output_type="ndarray")
+            pairs_i, pairs_j = pairs[:, 0], pairs[:, 1]
+            ref_pos = pos.copy()
+            rebuilds += 1
+
+        ax_pm, ay_pm, az_pm = pm_fn(jnp.asarray(x), jnp.asarray(y), jnp.asarray(z))
+        ax, ay, az = np.asarray(ax_pm), np.asarray(ay_pm), np.asarray(az_pm)
+
+        if len(pairs_i) > 0:
+            d = pos[pairs_i] - pos[pairs_j]
+            d -= np.round(d)
+            s = np.sum(d * d, axis=1) * inv_rc2
+            mask = s < one32
+            if np.any(mask):
+                mi, mj, dm = pairs_i[mask], pairs_j[mask], d[mask]
+                w = -amp_sr * _sr_kernel_np(s[mask])
+                wi, wj = m_np[mj] * w, -m_np[mi] * w
+                ax = ax + np.bincount(mi, weights=wi * dm[:, 0], minlength=n) + np.bincount(mj, weights=wj * dm[:, 0], minlength=n)
+                ay = ay + np.bincount(mi, weights=wi * dm[:, 1], minlength=n) + np.bincount(mj, weights=wj * dm[:, 1], minlength=n)
+                az = az + np.bincount(mi, weights=wi * dm[:, 2], minlength=n) + np.bincount(mj, weights=wj * dm[:, 2], minlength=n)
+
+        vx = vx + dt32 * ax.astype(np.float32)
+        vy = vy + dt32 * ay.astype(np.float32)
+        vz = vz + dt32 * az.astype(np.float32)
+        x = (x + half_dt * vx) % one32
+        y = (y + half_dt * vy) % one32
+        z = (z + half_dt * vz) % one32
+
     elapsed = time.perf_counter() - t0
-    if mode == "neural_p3m" and peak_occ > max_per_cell:
-        raise RuntimeError(f"3D cell capacity exceeded for base_ng={base_ng}: peak_occ={peak_occ} > {max_per_cell}")
-    pf = np.array([float(jnp.sum(m * st[3])), float(jnp.sum(m * st[4])), float(jnp.sum(m * st[5]))])
-    dp = float(np.linalg.norm(pf - p0))
-    return st, elapsed, dp, peak_occ
+    pf = np.array([float(np.sum(m_np * vx)), float(np.sum(m_np * vy)), float(np.sum(m_np * vz))])
+    st = (jnp.asarray(x), jnp.asarray(y), jnp.asarray(z), jnp.asarray(vx), jnp.asarray(vy), jnp.asarray(vz))
+    return st, elapsed, float(np.linalg.norm(pf - p0)), rebuilds
 
 
 def project_slab(rho_3d):
