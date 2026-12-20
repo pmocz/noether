@@ -1,32 +1,26 @@
-r"""Certified 2D Toroidal Grad–Shafranov Tokamak Equilibrium PINN.
+r"""A PINN for the Grad–Shafranov operator, with a certified error bound.
 
-Trains and formally verifies a real 2→8→1 ``ReLU³`` PINN (4 of 8 neurons
-switching active/inactive across the tokamak cross-section, quantized to exact
-dyadic rationals ``k / 1024``, true 2D ``L∞`` error ``1.56e-4`` = ``0.079%``)
-solving the axisymmetric toroidal Grad–Shafranov MHD equilibrium PDE on
-``(R, Z) ∈ [1, 2] × [-1/2, 1/2]`` (aspect ratio ``R₀ / a = 3``):
+A 2→8→1 ``ReLU³`` network (weights multiples of 1/1024, measured error about 1.6e-4, or 0.08%
+of the peak) solves a linear test problem built on the Grad–Shafranov operator, on
+``(R, Z) ∈ [1, 2] × [-1/2, 1/2]``:
 
-    -R ∂_RR Ψ + ∂_R Ψ - R ∂_ZZ Ψ = R · S(R, Z),    Ψ|_{∂Ω} = 0
-
-with confined non-separable toroidal plasma current profile:
+    -R ∂_RR Ψ + ∂_R Ψ - R ∂_ZZ Ψ = R · S(R, Z),    Ψ|_{∂Ω} = 0,
 
     S(R, Z) = 16 (R - 1)(2 - R)(1/4 - Z²)(R² + 1 + 2(1/4 - Z²)).
 
-Verified in Lean 4 with zero ``sorry``s via ``Noether.Library.GradShafranov``:
-1. Exact 4-wall conducting-boundary conditions (``R = 1, 2`` and ``Z = ±1/2``).
-2. Exact up-down tokamak symmetry (``Ψ_θ(R, -Z) = Ψ_θ(R, Z)``).
-3. Exact continuous cylindrical ``∇·B_p = 0`` for ``B_R = -(1/R) ∂_Z Ψ_θ``,
-   ``B_Z = (1/R) ∂_R Ψ_θ`` (``Noether.Library.GradShafranov.gsPinn_divB_zero``).
-4. Certified global flux bounds: ``0 ≤ Ψ_θ(R, Z) ≤ 1/4`` on ``[1, 2] × [-1/2, 1/2]``.
-5. Certified global 2D Grad–Shafranov PDE residual:
-   ``|-R Ψ_RR + Ψ_R - R Ψ_ZZ - R S(R, Z)| ≤ (1/30) R`` via a 1,152-cell
-   (``48 × 24``) ``R``-weighted 2D affine-arithmetic (``Aff2``) grid — which,
-   via the machine-checked pure ``κ = 0`` Toroidal Grad–Shafranov Maximum
-   Principle (``gsPinn_true_solution_error_bound``), guarantees
-   ``|Ψ_θ(R, Z) - Ψ_true(R, Z)| ≤ (1/60)(1/4 - Z²) ≤ 1/240`` (**2.11% of peak**)
-   AND certifies the **outward Shafranov shift** ``Ψ_true(1.6, 0) > Ψ_true(1.4, 0)``
-   for *every* true ``C^{2,2}`` solution!
-6. Negative control: a broken tokamak PINN missing ``(2 - R)`` fails ``bc_R2``.
+The source is fixed and manufactured, so this is not a tokamak equilibrium, whose right-hand
+side depends on Ψ. See ``GRAD_SHAFRANOV_PINN.md``.
+
+The result, in ``Noether.Library.GradShafranov``: Lean bounds the residual by ``R / 30`` on a
+1,152-cell affine-arithmetic grid, proves a maximum principle for the operator, and concludes
+``|Ψ_θ - Ψ_true| ≤ (1/60)(1/4 - Z²) ≤ 1/240`` for every exact solution
+(``gsPinn_true_solution_error_bound``). The grid checks use ``native_decide``.
+
+The kernels below state, about the JAX code:
+1. ``Ψ_θ = 0`` on the four walls and ``Ψ_θ(R, -Z) = Ψ_θ(R, Z)``, both by construction.
+2. ``0 ≤ Ψ_θ ≤ 1/4`` on the box, and the network's own outboard–inboard gap.
+3. The residual bound above.
+4. Negative control: a network missing the ``(2 - R)`` factor fails ``bc_R2``.
 """
 
 import jax.numpy as jnp
