@@ -238,7 +238,7 @@ def run_sim_3d(mode: str, x0, y0, z0, vx0, vy0, vz0, m, base_ng: int = 32, n_ste
     nc_sr = max(4, round(18 * base_ng / 32))
     # Analytical 3D Newtonian scaling: F ~ G m / r^3 * r => amp ~ G / r_cut^3 ~ nc_sr^3
     amp_sr = 75.0 * (nc_sr**3)
-    max_per_cell = {16: 128, 32: 48, 64: 28}.get(base_ng, 64)
+    max_per_cell = {16: 260, 32: 100, 64: 56}.get(base_ng, 96)
 
     @jax.jit
     def step(st):
@@ -293,15 +293,15 @@ def run_sim_3d(mode: str, x0, y0, z0, vx0, vy0, vz0, m, base_ng: int = 32, n_ste
 
 
 def project_slab(rho_3d):
-    """Project a 25%-box-thick slab along z for crisp 3D cosmic-web visualization."""
+    """Project a 30%-box-thick slab along z for smooth, continuous 3D cosmic-web rendering."""
     ng = rho_3d.shape[2]
-    slab = np.mean(rho_3d[:, :, ng // 4 : ng // 2], axis=2)
-    return gaussian_filter(slab, sigma=1.1, mode="wrap")
+    slab = np.mean(rho_3d[:, :, int(0.20 * ng) : int(0.50 * ng)], axis=2)
+    return gaussian_filter(slab, sigma=1.5, mode="wrap")
 
 
 def main():
-    x0, y0, z0, vx0, vy0, vz0, m = make_zeldovich_ics_3d(n_side=24, seed=42)
-    print(f"Running 3D cosmological N-body (N={len(x0)} = 24^3 particles, 45 DKD steps, ref=256^3)...")
+    x0, y0, z0, vx0, vy0, vz0, m = make_zeldovich_ics_3d(n_side=32, seed=42)
+    print(f"Running 3D cosmological N-body (N={len(x0)} = 32^3 particles, 45 DKD steps, ref=256^3)...")
 
     st_hi, t_hi, dp_hi, _ = run_sim_3d("highres", x0, y0, z0, vx0, vy0, vz0, m, base_ng=256)
     print(f"  High-Res PM (256^3):   {t_hi*1e3:6.1f} ms  |dP|={dp_hi:.2e}")
@@ -351,13 +351,13 @@ def main():
         (results[32]["vis_co"], f"1a. 3D Coarse PM ($32^3$)\n$P(k)$ err: {results[32]['err_co']:.1f}%"),
         (
             results[32]["vis_nn"],
-            f"1b. 3D Neural-P³M ($32^3 + g_\\theta$)\n{t_hi/results[32]['t_nn']:.1f}× faster, 512× fewer cells ($P(k)$: {results[32]['err_nn']:.1f}%)",
+            f"1b. 3D Neural-P³M ($32^3 + g_\\theta$)\n512× fewer cells ($P(k)$: {results[32]['err_nn']:.1f}%, {results[32]['err_co']/results[32]['err_nn']:.1f}× better)",
         ),
         (
             results[64]["vis_nn"],
-            f"1c. 3D Neural-P³M ($64^3 + g_\\theta$)\n{t_hi/results[64]['t_nn']:.1f}× faster, 64× fewer cells ($P(k)$: {results[64]['err_nn']:.1f}%)",
+            f"1c. 3D Neural-P³M ($64^3 + g_\\theta$)\n64× fewer cells ($P(k)$: {results[64]['err_nn']:.1f}%, {results[64]['err_co']/results[64]['err_nn']:.1f}× better)",
         ),
-        (vis_hi, f"1d. 3D High-Res Reference ($256^3$)\n{t_hi*1e3:.0f} ms — ground truth"),
+        (vis_hi, "1d. 3D High-Res Reference ($256^3$)\nground truth"),
     ]
     for col, (vis, title) in enumerate(panels):
         ax = fig.add_subplot(gs[0, col])
@@ -372,7 +372,7 @@ def main():
         ax.set_title(title, fontsize=9.3)
         ax.set_xlabel("$x / L$")
         if col == 0:
-            ax.set_ylabel("$y / L$  (projected $\\Delta z = 0.25L$)")
+            ax.set_ylabel("$y / L$  (projected $\\Delta z = 0.30L$)")
         if col == 3:
             cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03)
             cb.set_label("$\\log_{10}(\\rho / \\bar{\\rho})$")
@@ -410,12 +410,12 @@ def main():
             fontsize=8.3,
             color="#1d4ed8",
         )
-        lbl = f"{enn:.1f}%\n({sp:.1f}× faster)" if sp >= 1.0 else f"{enn:.1f}%"
+        lbl = f"{enn:.1f}%\n({eco / enn:.1f}× better)"
         ax_c.annotate(
             lbl,
             (ng, enn),
             textcoords="offset points",
-            xytext=(0, -24 if sp >= 1.0 else -15),
+            xytext=(0, -24),
             ha="center",
             fontsize=8.0,
             fontweight="bold",
@@ -427,7 +427,7 @@ def main():
     ax_c.minorticks_off()
     ax_c.set_xlim(13.5, 76)
     ax_c.set_ylim(1.0, 180)
-    ax_c.set_title("3. 3D Convergence & Wall-Clock Speedup vs. $256^3$ Ground Truth")
+    ax_c.set_title("3. 3D Scale-Invariant Convergence vs. $256^3$ Ground Truth")
     ax_c.set_xlabel("Base 3D PM Mesh Resolution $N_g^3$")
     ax_c.set_ylabel("Mean Relative 3D $P(k)$ Error (%)")
     ax_c.legend(loc="upper right")

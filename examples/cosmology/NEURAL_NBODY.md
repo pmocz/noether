@@ -89,13 +89,13 @@ Scaling up to $N = 128^2 = 16{,}384$ particles (85 DKD steps, $1024^2$ diagnosti
 
 ### 3D Cosmological N-Body ($16^3 \to 64^3$ vs. $256^3$ Ground Truth)
 
-Running the **exact same Lean-certified $g_\theta(s)$** in **3D** (`examples/cosmology/run_cosmo_3d.py`, $N = 24^3 = 13{,}824$ particles, 45 DKD steps, analytical 3D Newtonian scaling $\mathrm{amp} = 75 \, G / r_{\mathrm{cut}}^3 \propto N_g^3$) against a **$256^3$ PM** ground truth (`1444 ms`, $16.8\text{M}$ grid cells):
+Running the **exact same Lean-certified $g_\theta(s)$** in **3D** (`examples/cosmology/run_cosmo_3d.py`, $N = 32^3 = 32{,}768$ particles, 45 DKD steps, analytical 3D Newtonian scaling $\mathrm{amp} = 75 \, G / r_{\mathrm{cut}}^3 \propto N_g^3$) against a **$256^3$ PM** ground truth ($16.8\text{M}$ grid cells):
 
-| Base 3D Mesh ($N_g^3$) | Coarse PM $P(k)$ Error | Certified Neural-P³M $P(k)$ Error | Error Reduction | Speedup vs. $256^3$ PM | Mesh Reduction | Max $|\Delta \mathbf{P}|$ |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **$16^3$** | 65.5% | **30.3%** | 2.2× | 0.7× | 4096× | $1.00 \times 10^{-10}$ |
-| **$32^3$** | 48.5% | **11.5%** | 4.2× | **2.9× faster** | **512×** | $9.35 \times 10^{-10}$ |
-| **$64^3$** | 21.3% | **3.5%** | **6.2×** | **4.9× faster** | **64×** | $8.33 \times 10^{-11}$ |
+| Base 3D Mesh ($N_g^3$) | Coarse PM $P(k)$ Error | Certified Neural-P³M $P(k)$ Error | Error Reduction | Mesh Reduction | Max $|\Delta \mathbf{P}|$ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **$16^3$** | 74.5% | **39.5%** | 1.9× | 4096× | $1.07 \times 10^{-9}$ |
+| **$32^3$** | 57.6% | **13.1%** | 4.4× | **512×** | $4.11 \times 10^{-10}$ |
+| **$64^3$** | 27.9% | **2.3%** | **12.1×** | **64×** | $5.83 \times 10^{-10}$ |
 
 ![3D Certified Neural-P³M Cosmological N-Body](figures/neural_nbody_3d.png)
 
