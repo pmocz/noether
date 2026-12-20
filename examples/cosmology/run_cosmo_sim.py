@@ -7,6 +7,7 @@ Generates publication-quality figure:
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import time
@@ -206,7 +207,7 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
     """Run DKD symplectic N-body evolution for `mode` in {'highres', 'coarse', 'neural_p3m'}."""
     G_eff = 1.0
     nc_sr = 18  # r_cut = 1 / 18 ~= 1.78 coarse cells
-    max_per_cell = 160
+    max_per_cell = 200
     # Matched 2D Ewald-split short-range amplitude (CIC-deconvolved coarse 32^2 -> fine 1024^2)
     amp_sr = 11000.0
 
@@ -262,8 +263,13 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
 def main():
     from scipy.ndimage import gaussian_filter
 
-    x0, y0, vx0, vy0, m = make_zeldovich_ics(n_side=64, seed=42)
-    print(f"Running 2D cosmological N-body (N={len(x0)} particles, 70 DKD steps)...")
+    parser = argparse.ArgumentParser(description="2D Certified Neural-P3M Cosmological N-Body Benchmark")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for Zel'dovich Gaussian random field ICs")
+    parser.add_argument("--out", type=str, default=OUT_PATH, help="Output path for the generated figure")
+    args = parser.parse_args()
+
+    x0, y0, vx0, vy0, m = make_zeldovich_ics(n_side=64, seed=args.seed)
+    print(f"Running 2D cosmological N-body (seed={args.seed}, N={len(x0)} particles, 70 DKD steps)...")
 
     st_hi, t_hi, dp_hi = run_sim("highres", x0, y0, vx0, vy0, m)
     st_co, t_co, dp_co = run_sim("coarse", x0, y0, vx0, vy0, m)
@@ -381,12 +387,13 @@ def main():
     )
 
     fig.suptitle(
-        "Certified Neural-P³M Cosmological N-Body Simulation (Noether + Lean)",
+        f"Certified Neural-P³M Cosmological N-Body Simulation (Noether + Lean, seed={args.seed})",
         fontsize=12.4,
         fontweight="bold",
     )
-    fig.savefig(OUT_PATH, dpi=220)
-    print(f"Saved {OUT_PATH}")
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    fig.savefig(args.out, dpi=220)
+    print(f"Saved {args.out}")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,12 @@ Embedded inside a symplectic Drift–Kick–Drift (DKD) leapfrog step `neural_nb
 
 *(In 3D cosmological runs, a $32\times$ coarser mesh reduces grid memory and FFT cost by $32^3 = 32{,}768\times$ while the Lean-certified short-range kernel restores sub-grid halo clustering.)*
 
+### Out-of-Sample Generalization (`seed=137`, Zero Retuning)
+
+Running the exact same Lean-certified kernel and Ewald split on an independent Gaussian random field realization (`--seed 137`) reproduces the new cosmic web and halo positions with **1.5%** large-scale ($k/2\pi < 10$) error, **9.9%** mean $P(k)$ error (vs. **25.6%** for Coarse PM), and $|\Delta \mathbf{P}| = 1.41 \times 10^{-9}$:
+
+![Certified Neural-P³M Out-of-Sample Realization (seed=137)](figures/neural_nbody_seed137.png)
+
 ---
 
 ## 4. Reproduce
