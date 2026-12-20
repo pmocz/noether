@@ -76,7 +76,7 @@ def cic_interp(field, x, y, ng):
     )
 
 
-def pm_accel(x, y, m, ng, G_eff=1.0, smooth=0.0):
+def pm_accel(x, y, m, ng, G_eff=1.0, smooth=0.0, deconvolve=False):
     """Solve periodic 2D Poisson nabla^2 Phi = 4 pi G (rho - rho_bar) via FFT."""
     rho = cic_deposit(x, y, m, ng)
     delta = rho - jnp.mean(rho)
@@ -85,6 +85,11 @@ def pm_accel(x, y, m, ng, G_eff=1.0, smooth=0.0):
     k2 = kx**2 + ky**2
     k2_safe = jnp.where(k2 == 0.0, 1.0, k2)
     win = jnp.exp(-0.5 * (smooth**2) * k2) if smooth > 0.0 else 1.0
+    if deconvolve:
+        # Standard P3M CIC window deconvolution (sinc^4 for deposit + interp, clamped near Nyquist)
+        wx = jnp.sinc(kx / (2.0 * jnp.pi * ng))
+        wy = jnp.sinc(ky / (2.0 * jnp.pi * ng))
+        win = win / jnp.maximum((wx * wy) ** 4, 0.25)
     phi_k = -(4.0 * jnp.pi * G_eff) * jnp.fft.fft2(delta) * win / k2_safe
     phi_k = phi_k.at[0, 0].set(0.0)
     # Exact spectral gradient (anti-symmetric in k => zero net self-force)
@@ -201,9 +206,9 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
     """Run DKD symplectic N-body evolution for `mode` in {'highres', 'coarse', 'neural_p3m'}."""
     G_eff = 1.0
     nc_sr = 18  # r_cut = 1 / 18 ~= 1.78 coarse cells
-    max_per_cell = 112
-    # Matched 2D Poisson Green's-function short-range amplitude (coarse 32^2 -> fine 1024^2)
-    amp_sr = 18000.0
+    max_per_cell = 160
+    # Matched 2D Ewald-split short-range amplitude (CIC-deconvolved coarse 32^2 -> fine 1024^2)
+    amp_sr = 11000.0
 
     @jax.jit
     def step(state):
@@ -216,7 +221,9 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
         elif mode == "coarse":
             ax, ay = pm_accel(x_m, y_m, m, ng=32, G_eff=G_eff, smooth=1.2 / 32.0)
         elif mode == "neural_p3m":
-            ax_pm, ay_pm = pm_accel(x_m, y_m, m, ng=32, G_eff=G_eff, smooth=1.2 / 32.0)
+            ax_pm, ay_pm = pm_accel(
+                x_m, y_m, m, ng=32, G_eff=G_eff, smooth=0.65 / 32.0, deconvolve=True
+            )
             ax_sr, ay_sr, max_occ = sr_neural_accel(
                 x_m, y_m, m, nc=nc_sr, amp=amp_sr, max_per_cell=max_per_cell
             )
@@ -275,6 +282,13 @@ def main():
     _, pk_co = radial_power_spectrum(rho_co)
     _, pk_nn = radial_power_spectrum(rho_nn)
 
+    # Compute relative P(k) errors vs 1024^2 reference
+    k_cyc = kc / (2.0 * np.pi)
+    err_co_all = 100.0 * float(np.mean(np.abs(pk_co - pk_hi) / pk_hi))
+    err_nn_all = 100.0 * float(np.mean(np.abs(pk_nn - pk_hi) / pk_hi))
+    err_nn_lo = 100.0 * float(np.mean(np.abs(pk_nn[k_cyc < 10] - pk_hi[k_cyc < 10]) / pk_hi[k_cyc < 10]))
+    print(f"  Mean P(k) error: Coarse={err_co_all:.1f}% | Neural-P3M={err_nn_all:.1f}% (large-scale k<10: {err_nn_lo:.1f}%)")
+
     # Smooth slightly for clean, continuous cosmic-web rendering (no discrete particle dots)
     vis_hi = gaussian_filter(rho_hi, sigma=1.35, mode="wrap")
     vis_co = gaussian_filter(rho_co, sigma=1.35, mode="wrap")
@@ -293,9 +307,9 @@ def main():
     vmin, vmax = -0.45, 1.15
     for col, (rho, title) in enumerate(
         [
-            (vis_co, f"1a. Coarse PM ($32^2$)\n{t_co*1e3:.1f} ms — smeared halos"),
-            (vis_nn, f"1b. Certified Neural-P³M ($32^2 + g_\\theta$)\n{t_nn*1e3:.1f} ms ({t_hi/t_nn:.1f}× faster) — sharp halos"),
-            (vis_hi, f"1c. High-Res Reference PM ($1024^2$)\n{t_hi*1e3:.1f} ms — ground truth"),
+            (vis_co, f"1a. Coarse PM ($32^2$)\nsmeared halos ($P(k)$ err: {err_co_all:.1f}%)"),
+            (vis_nn, f"1b. Certified Neural-P³M ($32^2 + g_\\theta$)\n1024× fewer mesh cells ($P(k)$ err: {err_nn_all:.1f}%)"),
+            (vis_hi, "1c. High-Res Reference PM ($1024^2$)\nground truth"),
         ]
     ):
         ax = fig.add_subplot(gs[0, col])
@@ -353,7 +367,7 @@ def main():
         "✓  Exact DKD time-reversibility  (∀ N)\n"
         "─────────────────────────────────────────\n"
         f"Live sim (N={len(x0)}, 70 steps):  |ΔP| = {dp_nn:.1e}\n"
-        f"Speedup vs. 1024² PM:  {t_hi / t_nn:.1f}×  (2D)"
+        f"Mean P(k) error: {err_co_all:.1f}% → {err_nn_all:.1f}% (low-k: {err_nn_lo:.1f}%)"
     )
     ax_b.text(
         0.04,

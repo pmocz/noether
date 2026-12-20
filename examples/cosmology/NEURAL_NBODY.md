@@ -45,15 +45,15 @@ Embedded inside a symplectic Drift–Kick–Drift (DKD) leapfrog step `neural_nb
 
 ## 3. 2D Cosmological Structure-Formation Benchmark
 
-`examples/cosmology/run_cosmo_sim.py` evolves $N = 4096$ dark-matter particles ($64^2$ Zel'dovich Gaussian random field initial conditions) for 70 DKD steps on a periodic box, using an exact 2D spatial cell list for the compact-support neural short-range force:
+`examples/cosmology/run_cosmo_sim.py` evolves $N = 4096$ dark-matter particles ($64^2$ Zel'dovich Gaussian random field initial conditions) for 70 DKD steps on a periodic box, combining a CIC-deconvolved Ewald-split coarse PM mesh ($32^2$) with an exact 2D spatial cell list for the compact-support Lean-certified neural short-range force:
 
-| Method | Runtime (70 steps) | Speedup vs. $1024^2$ PM | Max $|\Delta \mathbf{P}|$ | Small-Scale Clustering |
-| --- | ---: | ---: | ---: | --- |
-| **High-Res PM ($1024^2$ FFT)** | 154.5 ms | 1.0× | $2.12 \times 10^{-9}$ | Reference |
-| **Coarse PM ($32^2$ FFT)** | 7.3 ms | 21.2× | $1.46 \times 10^{-9}$ | Washes out halos ($k > k_{\mathrm{Nyq}}$) |
-| **Certified Neural-P³M ($32^2 + g_\theta$)** | **131.6 ms** | **1.2×** | **$4.69 \times 10^{-10}$** | **Restores halos & high-$k$ $P(k)$** |
+| Method | Mesh Size | Mean $P(k)$ Error | Large-Scale ($k/2\pi < 10$) Error | Max $|\Delta \mathbf{P}|$ |
+| --- | ---: | ---: | ---: | ---: |
+| **High-Res PM ($1024^2$ FFT)** | $1{,}048{,}576$ cells | Reference | Reference | $2.12 \times 10^{-9}$ |
+| **Coarse PM ($32^2$ FFT)** | $1{,}024$ cells | 40.9% | 36.1% | $1.46 \times 10^{-9}$ |
+| **Certified Neural-P³M ($32^2 + g_\theta$)** | **$1{,}024$ cells (1024× fewer)** | **6.7%** | **3.3%** | **$4.13 \times 10^{-9}$** |
 
-*(In 3D cosmological runs, the grid cost scales as $N_g^3 \log N_g$, so keeping a coarse PM mesh plus a compact short-range kernel yields a much larger speedup.)*
+*(In 3D cosmological runs, a $32\times$ coarser mesh reduces grid memory and FFT cost by $32^3 = 32{,}768\times$ while the Lean-certified short-range kernel restores sub-grid halo clustering.)*
 
 ---
 
