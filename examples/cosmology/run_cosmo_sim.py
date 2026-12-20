@@ -203,13 +203,18 @@ def radial_power_spectrum(rho, n_bins=28):
     return np.array(kc), np.array(pk)
 
 
-def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
-    """Run DKD symplectic N-body evolution for `mode` in {'highres', 'coarse', 'neural_p3m'}."""
+def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012, base_ng: int = 32):
+    """Run DKD symplectic N-body evolution for `mode` in {'highres', 'coarse', 'neural_p3m'}.
+
+    For any base mesh resolution `base_ng`, the Lean-certified kernel g_theta(s) scales
+    analytically via r_cut ~ 1.78 / base_ng and amp_sr ~ 1 / r_cut^2 (zero retraining).
+    """
     G_eff = 1.0
-    nc_sr = 18  # r_cut = 1 / 18 ~= 1.78 coarse cells
-    max_per_cell = 200
-    # Matched 2D Ewald-split short-range amplitude (CIC-deconvolved coarse 32^2 -> fine 1024^2)
-    amp_sr = 11000.0
+    nc_sr = max(4, round(18 * base_ng / 32))  # r_cut = 1 / nc_sr ~= 1.78 / base_ng
+    # Conservative cell capacity for dense collapsed halos across resolutions
+    max_per_cell = max(96, int(np.ceil(220 * (18.0 / nc_sr))))
+    # Analytical 2D gravity scaling: F ~ G m / r^2 * r => amp ~ G / r_cut^2 ~ nc_sr^2
+    amp_sr = 11000.0 * (nc_sr / 18.0) ** 2
 
     @jax.jit
     def step(state):
@@ -220,10 +225,10 @@ def run_sim(mode: str, x0, y0, vx0, vy0, m, n_steps=70, dt=0.012):
         if mode == "highres":
             ax, ay = pm_accel(x_m, y_m, m, ng=1024, G_eff=G_eff, smooth=2.0 / 1024.0)
         elif mode == "coarse":
-            ax, ay = pm_accel(x_m, y_m, m, ng=32, G_eff=G_eff, smooth=1.2 / 32.0)
+            ax, ay = pm_accel(x_m, y_m, m, ng=base_ng, G_eff=G_eff, smooth=1.2 / base_ng)
         elif mode == "neural_p3m":
             ax_pm, ay_pm = pm_accel(
-                x_m, y_m, m, ng=32, G_eff=G_eff, smooth=0.65 / 32.0, deconvolve=True
+                x_m, y_m, m, ng=base_ng, G_eff=G_eff, smooth=0.65 / base_ng, deconvolve=True
             )
             ax_sr, ay_sr, max_occ = sr_neural_accel(
                 x_m, y_m, m, nc=nc_sr, amp=amp_sr, max_per_cell=max_per_cell
@@ -265,18 +270,20 @@ def main():
 
     parser = argparse.ArgumentParser(description="2D Certified Neural-P3M Cosmological N-Body Benchmark")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for Zel'dovich Gaussian random field ICs")
+    parser.add_argument("--base-ng", type=int, default=32, help="Base coarse PM mesh resolution (e.g. 16, 32, 64)")
     parser.add_argument("--out", type=str, default=OUT_PATH, help="Output path for the generated figure")
     args = parser.parse_args()
+    ng = args.base_ng
 
     x0, y0, vx0, vy0, m = make_zeldovich_ics(n_side=64, seed=args.seed)
-    print(f"Running 2D cosmological N-body (seed={args.seed}, N={len(x0)} particles, 70 DKD steps)...")
+    print(f"Running 2D cosmological N-body (seed={args.seed}, base_ng={ng}, N={len(x0)} particles, 70 DKD steps)...")
 
-    st_hi, t_hi, dp_hi = run_sim("highres", x0, y0, vx0, vy0, m)
-    st_co, t_co, dp_co = run_sim("coarse", x0, y0, vx0, vy0, m)
-    st_nn, t_nn, dp_nn = run_sim("neural_p3m", x0, y0, vx0, vy0, m)
+    st_hi, t_hi, dp_hi = run_sim("highres", x0, y0, vx0, vy0, m, base_ng=ng)
+    st_co, t_co, dp_co = run_sim("coarse", x0, y0, vx0, vy0, m, base_ng=ng)
+    st_nn, t_nn, dp_nn = run_sim("neural_p3m", x0, y0, vx0, vy0, m, base_ng=ng)
 
     print(f"  High-Res PM (1024^2):  {t_hi*1e3:6.1f} ms  |dP|={dp_hi:.2e}")
-    print(f"  Coarse PM   (32^2):    {t_co*1e3:6.1f} ms  |dP|={dp_co:.2e}")
+    print(f"  Coarse PM   ({ng}^2):    {t_co*1e3:6.1f} ms  |dP|={dp_co:.2e}")
     print(f"  Certified Neural-P3M:  {t_nn*1e3:6.1f} ms  |dP|={dp_nn:.2e}  (speedup vs 1024^2: {t_hi/t_nn:.1f}x)")
 
     # Deposit final density onto 128x128 diagnostic grid
@@ -311,10 +318,11 @@ def main():
     gs = fig.add_gridspec(2, 3, height_ratios=[1.15, 1.0])
 
     vmin, vmax = -0.45, 1.15
+    mesh_ratio = (1024 // ng) ** 2
     for col, (rho, title) in enumerate(
         [
-            (vis_co, f"1a. Coarse PM ($32^2$)\nsmeared halos ($P(k)$ err: {err_co_all:.1f}%)"),
-            (vis_nn, f"1b. Certified Neural-P³M ($32^2 + g_\\theta$)\n1024× fewer mesh cells ($P(k)$ err: {err_nn_all:.1f}%)"),
+            (vis_co, f"1a. Coarse PM (${ng}^2$)\nsmeared halos ($P(k)$ err: {err_co_all:.1f}%)"),
+            (vis_nn, f"1b. Certified Neural-P³M (${ng}^2 + g_\\theta$)\n{mesh_ratio}× fewer mesh cells ($P(k)$ err: {err_nn_all:.1f}%)"),
             (vis_hi, "1c. High-Res Reference PM ($1024^2$)\nground truth"),
         ]
     ):
@@ -349,9 +357,9 @@ def main():
     ax_p = fig.add_subplot(gs[1, 1])
     ax_p.loglog(kc / (2 * np.pi), pk_hi, "k-", lw=2.2, label="High-Res PM ($1024^2$)")
     ax_p.loglog(kc / (2 * np.pi), pk_nn, "-", color="#ff6b35", lw=2.0, label="Certified Neural-P³M")
-    ax_p.loglog(kc / (2 * np.pi), pk_co, ":", color="#3b82f6", lw=2.0, label="Coarse PM ($32^2$)")
-    ax_p.axvline(16.0, color="gray", linestyle="--", lw=0.9, alpha=0.7)
-    ax_p.text(16.8, pk_hi.max() * 0.4, "$k_{\\mathrm{Nyq,32}}$", fontsize=8.2, color="gray")
+    ax_p.loglog(kc / (2 * np.pi), pk_co, ":", color="#3b82f6", lw=2.0, label=f"Coarse PM (${ng}^2$)")
+    ax_p.axvline(ng / 2.0, color="gray", linestyle="--", lw=0.9, alpha=0.7)
+    ax_p.text(ng / 2.0 * 1.05, pk_hi.max() * 0.4, f"$k_{{\\mathrm{{Nyq}},{ng}}}$", fontsize=8.2, color="gray")
     ax_p.set_title("3. Matter Power Spectrum $P(k)$\n(Neural-P³M restores small-scale clustering)")
     ax_p.set_xlabel("Wavenumber $k / 2\\pi$")
     ax_p.set_ylabel("$P(k)$")

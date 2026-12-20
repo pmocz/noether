@@ -61,6 +61,19 @@ Running the exact same Lean-certified kernel and Ewald split on an independent G
 
 ![Certified Neural-P³M Out-of-Sample Realization (seed=137)](figures/neural_nbody_seed137.png)
 
+### Scale-Invariant Resolution Convergence (Zero Retraining)
+
+Because 2D gravity is scale-free and $g_\theta(s)$ depends only on the dimensionless ratio $s = r^2 / r_{\mathrm{cut}}^2$, the **exact same Lean-certified weights** transfer to any base PM mesh $N_g^2$ via the analytical scaling $r_{\mathrm{cut}} \approx 1.78 / N_g$, $\mathrm{amp} \propto G / r_{\mathrm{cut}}^2 \propto N_g^2$ (`examples/cosmology/run_convergence.py`):
+
+| Base Mesh ($N_g^2$) | Coarse PM $P(k)$ Error | Certified Neural-P³M $P(k)$ Error | Error Reduction | Max $|\Delta \mathbf{P}|$ |
+| --- | ---: | ---: | ---: | ---: |
+| **$16^2$** | 82.3% | **18.1%** | 4.5× | $9.17 \times 10^{-10}$ |
+| **$32^2$** | 40.9% | **6.7%** | 6.1× | $5.09 \times 10^{-10}$ |
+| **$64^2$** | 11.3% | **2.8%** | 4.0× | $8.99 \times 10^{-10}$ |
+| **$128^2$** | 4.3% | **1.6%** | 2.7× | $1.39 \times 10^{-9}$ |
+
+![Scale-Invariant Resolution Convergence](figures/neural_nbody_convergence.png)
+
 ---
 
 ## 4. Reproduce
