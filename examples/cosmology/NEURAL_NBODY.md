@@ -74,6 +74,19 @@ Because 2D gravity is scale-free and $g_\theta(s)$ depends only on the dimension
 
 ![Scale-Invariant Resolution Convergence](figures/neural_nbody_convergence.png)
 
+### High-Resolution Convergence ($128^2 \to 1024^2$ vs. $2048^2$ Ground Truth)
+
+Scaling up to $N = 128^2 = 16{,}384$ particles (85 DKD steps, $1024^2$ diagnostic grid probing $k/2\pi \le 450$) against a **$2048^2$ PM** ground truth (`examples/cosmology/run_hires_convergence.py`) — still using the **exact same Lean-certified $g_\theta$** with zero retraining:
+
+| Base Mesh ($N_g^2$) | Coarse PM $P(k)$ Error | Certified Neural-P³M $P(k)$ Error | Error Reduction | Neural-P³M Runtime (vs. 798 ms $2048^2$) | Max $|\Delta \mathbf{P}|$ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **$128^2$** | 20.0% | **2.9%** | 6.9× | 619 ms (1.3× faster) | $1.63 \times 10^{-9}$ |
+| **$256^2$** | 4.6% | **0.7%** | 6.7× | 618 ms (1.3× faster) | $9.44 \times 10^{-10}$ |
+| **$512^2$** | 1.8% | **0.6%** | 3.1× | 389 ms (2.1× faster) | $8.08 \times 10^{-10}$ |
+| **$1024^2$** | 0.3% | **0.4%** | 0.9× | 510 ms (1.6× faster) | $3.98 \times 10^{-10}$ |
+
+![High-Resolution Convergence vs. 2048^2 Reference](figures/neural_nbody_hires_2048.png)
+
 ---
 
 ## 4. Reproduce
