@@ -370,7 +370,7 @@ def main():
     ax_b = fig.add_subplot(gs[1, 2])
     ax_b.axis("off")
     summary = (
-        "Lean-Certified Guarantees (Noether, 0 sorry)\n"
+        "Lean-Certified Guarantees (Noether)\n"
         "─────────────────────────────────────────\n"
         "✓  Strictly attractive:  g_θ(s) ≥ 0  ∀ s ∈ ℝ\n"
         "✓  Non-singular ceiling:  g_θ(s) ≤ 1  ∀ s ∈ [0,1]\n"
