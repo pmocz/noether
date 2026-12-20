@@ -23,6 +23,13 @@ STMT_MARKER = re.compile(
     r"stmt-hash=(?P<hash>[0-9a-f]+)",
     re.MULTILINE,
 )
+#: A declaration at the left margin: where a hand-written proof's tactic block ends if a helper
+#: lemma follows it before the next marker.
+_TOP_LEVEL_DECL = re.compile(
+    r"^(?:/--|@\[|(?:private |protected |noncomputable )*"
+    r"(?:theorem|lemma|def|abbrev|instance|example|open|section|set_option)\b)",
+    re.MULTILINE,
+)
 
 
 def module_name(stem: str) -> str:
@@ -90,28 +97,47 @@ class LeanProject:
     def read_proof_bodies(self, module: str) -> dict[str, str]:
         """Theorem name -> the tactic block of its hand-written proof.
 
-        The block is everything after the theorem's `:= by` up to the next marker or the end
+        The block is everything after the theorem's `:= by` up to the next marker, the next
+        declaration at the left margin (a helper lemma written between two proofs), or the end
         of the namespace, re-indented so it can stand under the generated statement.
         """
+        return self._read_proof_file(module)[0]
+
+    def read_proof_preamble(self, module: str) -> str:
+        """The hand-written proof file's own declarations: helper lemmas and definitions written
+        before the first proof or between proofs. The check compiles them ahead of the
+        theorems, so a proof can use them."""
+        return self._read_proof_file(module)[1]
+
+    def _read_proof_file(self, module: str) -> tuple[dict[str, str], str]:
         path = self.proof_file(module)
         if not path.exists():
-            return {}
-        text = path.read_text()
+            return {}, ""
+        text = path.read_text().split("\nend Noether.Generated", 1)[0]
         marks = list(STMT_MARKER.finditer(text))
+        extra: list[str] = []
+        opening = text.find("namespace Noether.Generated\n")
+        if opening >= 0 and marks:
+            extra.append(text[opening + len("namespace Noether.Generated\n") : marks[0].start()])
         bodies: dict[str, str] = {}
         for k, m in enumerate(marks):
             end = marks[k + 1].start() if k + 1 < len(marks) else len(text)
             chunk = text[m.end() : end]
-            chunk = chunk.split("\nend Noether.Generated", 1)[0]
             at = chunk.find(":= by")
             if at < 0:
                 continue
-            lines = [line for line in chunk[at + len(":= by") :].splitlines() if line.strip()]
+            rest = chunk[at + len(":= by") :]
+            decl = _TOP_LEVEL_DECL.search(rest)
+            if decl is not None:
+                extra.append(rest[decl.start() :])
+                rest = rest[: decl.start()]
+            lines = [line for line in rest.splitlines() if line.strip()]
             if not lines:
                 continue
             indent = min(len(line) - len(line.lstrip()) for line in lines)
             bodies[m.group("name")] = "\n  ".join(line[indent:] for line in lines)
-        return bodies
+        preamble = "\n".join(e.strip("\n") for e in extra if e.strip())
+        return bodies, preamble
 
     def manual_check_file(self, module: str) -> Path:
         """Where a module's hand-written proofs are checked against the generated statements:

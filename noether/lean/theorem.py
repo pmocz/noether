@@ -618,6 +618,8 @@ def emit_module(
     *,
     proofs: dict[str, str],
     source: Callable[[str], str] | None = None,
+    defs_only: Sequence[LeanTheorem] = (),
+    preamble: str = "",
 ) -> tuple[str, dict[str, tuple[int, int]]]:
     """Assemble one Lean module from a group of theorems.
 
@@ -626,21 +628,31 @@ def emit_module(
     the checker passes one that gives a path relative to the repository, so a committed
     module reads the same in every checkout.
 
+    ``defs_only`` are theorems stated elsewhere (by hand, in ``Proofs/``) whose helper
+    definitions this module must still provide: the hand-written file imports it, and its
+    statement can name a sub-function such as a ``jit``-wrapped helper.
+
+    ``preamble`` is Lean placed after the definitions and before the theorems: a hand-written
+    proof file's own helper lemmas, when its proofs are checked.
+
     Returns the module text and each theorem's 1-based line span.  Lean reports
     diagnostics by position, not by declaration name, so without the span an
     error in one theorem would have to be blamed on every theorem in the file.
     """
-    header = _header(_all_uses(theorems))
+    header = _header(_all_uses([*theorems, *defs_only]))
     if any(t.obligation.rounding for t in theorems):
         header = header.replace(FLOAT_NOTE_OLD, FLOAT_NOTE_NEW, 1)
     chunks: list[str] = [header]
     emitted: set[str] = set()
-    for thm in theorems:
+    for thm in [*theorems, *defs_only]:
         for d in thm.defs:
             key = d.split("\n", 1)[0]
             if key not in emitted:
                 emitted.add(key)
                 chunks.append(d + "\n")
+
+    if preamble.strip():
+        chunks.append(preamble.strip("\n") + "\n")
 
     spans: dict[str, tuple[int, int]] = {}
     for thm in theorems:

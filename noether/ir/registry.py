@@ -517,6 +517,28 @@ register(
 )
 
 
+def _drop_unit_shape(tys, params) -> Type:
+    (t,) = tys
+    axis = params["axis"]
+    if axis not in (0, 1) or t.rank < 2 or t.shape[axis] != 1:
+        raise ShapeError(f"drop_unit needs a size-1 axis 0 or 1 of a rank >= 2 tensor, got {t}")
+    return Type(t.dtype, t.shape[:axis] + t.shape[axis + 1 :])
+
+
+register(
+    OpDef(
+        "drop_unit",
+        "structural",
+        _drop_unit_shape,
+        lambda x, *, axis: np.take(np.asarray(x), 0, axis=axis),
+        lambda args, params: (
+            f"(Tensor.row {args[0]} 0)" if params["axis"] == 0 else f"(Tensor.face1 {args[0]} 0)"
+        ),
+        note="drop a size-1 axis 0 or 1 of a parameter: `x[0]` or `x[:, 0]`",
+    )
+)
+
+
 def _squeeze_shape(tys, params) -> Type:
     axes = set(params["dimensions"])
     sh = tuple(d for i, d in enumerate(tys[0].shape) if i not in axes)

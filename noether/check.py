@@ -389,7 +389,7 @@ class Checker:
             else:
                 auto.append(thm)
 
-        text, spans = emit_module(auto, proofs={}, source=self._relative)
+        text, spans = emit_module(auto, proofs={}, source=self._relative, defs_only=hand)
         if kernel.source is not None:
             # Recorded even when every theorem is hand-proved, so `_module_clash` can tell.
             text = text.rstrip("\n") + f"\n\n-- kernel source: {self._relative(kernel.source)}\n"
@@ -433,7 +433,11 @@ class Checker:
         if failed:
             return [self._result(kernel, t, Status.ERROR, failed, module) for t in theorems]
         bodies = self.project.read_proof_bodies(module)
-        text, spans = emit_module(theorems, proofs={t.name: bodies.get(t.name, "sorry") for t in theorems})
+        text, spans = emit_module(
+            theorems,
+            proofs={t.name: bodies.get(t.name, "sorry") for t in theorems},
+            preamble=self.project.read_proof_preamble(module),
+        )
         path = self.project.manual_check_file(module)
         path.write_text(text)
         start = time.perf_counter()

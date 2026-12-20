@@ -150,6 +150,36 @@ def _erase_units(shape) -> tuple:
     return tuple(d for d in shape if not (isinstance(d, int) and d == 1))
 
 
+def _has_kept_units(x: Expr) -> bool:
+    """A parameter or constant that still carries size-1 axes."""
+    return isinstance(x, (Var, Const)) and any(isinstance(d, int) and d == 1 for d in x.ty.shape)
+
+
+def _drop_kept_units(ctx, x: Expr) -> Expr:
+    """`x` with its size-1 axes dropped, as every computed value already has them.
+
+    A kernel parameter keeps its declared shape, so a ``(1,)`` bias or an ``(n, 1)`` weight (a
+    layer with one output) would meet computed values whose unit axes are gone, and a broadcast
+    or elementwise op between the two would have no consistent shape. Its uses read it unit-free
+    instead: ``x[0]`` for a ``(1,)`` vector, ``Tensor.row x 0`` for a leading unit axis and
+    ``Tensor.face1 x 0`` for a second one. The parameter itself keeps its declared type.
+
+    Applied only where the declared shape would otherwise fail to lower (a refused broadcast,
+    elementwise operands of different shapes), so kernels that already lowered are unchanged.
+    """
+    while x.ty.rank > 0:
+        units = [i for i, d in enumerate(x.ty.shape) if isinstance(d, int) and d == 1]
+        if not units:
+            break
+        if x.ty.rank == 1:
+            x = ctx.bind(ctx.prim("get", (x,), index=0))
+        elif units[0] in (0, 1):
+            x = ctx.bind(ctx.prim("drop_unit", (x,), axis=units[0]))
+        else:
+            break  # a unit axis past the second: left to the handlers, which refuse it clearly
+    return x
+
+
 def erased_type_of(aval) -> Type:
     t = type_of(aval)
     return Type(t.dtype, _erase_units(t.shape))
@@ -304,6 +334,10 @@ def _lower_one_minus_square(ctx, eqn, args):
 def _lower_direct(ctx, eqn, args):
     op = _DIRECT[eqn.primitive.name]
     out_shape = _erase_units(from_jax_shape(eqn.outvars[0].aval.shape))
+    if len({a.ty.shape for a in args}) > 1:
+        # A parameter with declared unit axes meeting a value without them (a computed value,
+        # or a scalar the result's shape would replicate to the wrong rank).
+        args = [_drop_kept_units(ctx, a) if _has_kept_units(a) else a for a in args]
     if op == "div":
         mean = _recover_mean(ctx, args)
         if mean is not None:
@@ -496,6 +530,8 @@ def _lower_broadcast(ctx, eqn, args):
             if ax not in covered:
                 cur = ctx.bind(ctx.prim("broadcast_axis", (cur,), axis=ax, size=dim_size))
         return cur
+    if _has_kept_units(x):
+        return _lower_broadcast(ctx, eqn, [_drop_kept_units(ctx, x)])
     raise UnsupportedPrimitive(
         "broadcast_in_dim (non-scalar)",
         hint=f"broadcasting {args[0].ty} to {Type(REAL, shape)} is not modelled; "
@@ -576,6 +612,32 @@ def _lower_concat(ctx, eqn, args):
         return ctx.prim("concatenate", args, dimension=0)
     _require_all_axes(eqn, args, "concatenate")
     return ctx.prim("concatenate", args, dimension=int(eqn.params["dimension"]))
+
+
+@handler("stack")
+def _lower_stack(ctx, eqn, args):
+    """JAX 0.12's ``stack`` primitive (``jnp.stack``). Scalars stacked along axis 0 build a vector,
+    lowered as the ``concatenate`` of one-element pieces that older JAX emitted itself."""
+    if int(eqn.params["axis"]) != 0 or any(a.ty.rank != 0 for a in args):
+        raise UnsupportedPrimitive(
+            f"stack along axis {eqn.params['axis']} of rank-{max(a.ty.rank for a in args)} arrays",
+            hint="only stacking scalars into a vector (`jnp.stack([a, b, ...])`) is modelled",
+        )
+    pieces = [ctx.bind(ctx.prim("replicate", (a,), shape=(1,), explicit=True)) for a in args]
+    return ctx.prim("concatenate", pieces, dimension=0)
+
+
+@handler("unstack")
+def _lower_unstack(ctx, eqn, args):
+    """JAX 0.12's ``unstack`` primitive (iterating over an array, ``list(z)``). A vector unstacked
+    along axis 0 is its entries, one ``get`` each."""
+    (x,) = args
+    if int(eqn.params["axis"]) != 0 or x.ty.rank != 1:
+        raise UnsupportedPrimitive(
+            f"unstack along axis {eqn.params['axis']} of a rank-{x.ty.rank} array",
+            hint="only unstacking a vector into its entries (`a, b = z`) is modelled",
+        )
+    return [ctx.bind(ctx.prim("get", (x,), index=i)) for i in range(len(eqn.outvars))]
 
 
 @handler("slice")
