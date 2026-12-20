@@ -27,6 +27,7 @@ import Noether.Library.Crown
 import Noether.Library.NeuralLimiterShape
 import Noether.Library.Pinn
 import Noether.Library.Pinn2D
+import Noether.Library.GradShafranov
 import Noether.Float.Format
 import Noether.Float.Error
 import Noether.Float.Mirror
