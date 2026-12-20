@@ -31,6 +31,9 @@ with exact dyadic rational weights ($k / 1024$) and $w_k \ge 0$, $c_k \in [0, 1]
 | **IEEE-754 Running Error Bound** | `neural_sr_gravity_fl_error_bound` (`noether.ErrorBound()`) | $\forall\text{ Format},\,\forall s,\;|g_{\theta,\mathrm{fl}}(s) - g_\theta(s)| \le r_{\mathrm{fl}}(s)$ — max certified radius: **$9.91 \times 10^{-7}$** (`float32`), **$1.85 \times 10^{-15}$** (`float64`), **$8.14 \times 10^{-3}$** (`float16`), **$6.63 \times 10^{-2}$** (`bfloat16`) |
 | **IEEE-754 Rounded Invariants** | `srGravityKernel_rounded_bounds` | $0 \le \mathrm{rnd}(g_\theta(s)) \le 1$ and $\mathrm{rnd}(g_\theta(1)) = 0$ for every round-to-nearest IEEE-754 `Format` |
 | **Multi-Step Float Momentum Drift** | `nbody_float_momentum_drift` | $\left|\sum m_i v_{i,\mathrm{fl}}^{(T)} - \sum m_i v_{i,\mathrm{fl}}^{(0)}\right| \le T \left(\sum |m_i|\right) \varepsilon$ for **all $N$** and **all $T$** |
+| **Exact-Kernel $L^\infty$ Error** | `srGravityKernel_approx_exact` | $\forall s \in [0, 1],\; |g_\theta(s) - g_{\mathrm{exact}}(s)| \le \frac{1}{64}$ (**1.56%**) via 512-cell quadratic-grid monotone interval certificate |
+| **Pairwise Force Error ($\forall N$)** | `nbody_accel_error_bound` | $|a_{x,\theta}(i) - a_{x,\mathrm{exact}}(i)| \le \varepsilon_g \sum_j |m_j|\,|x_i - x_j|$ for every particle $i$ and **all $N$** |
+| **Grönwall Trajectory Bound ($\forall T$)** | `nbody_gronwall_trajectory_bound` | $E_0 = 0 \;\land\; E_{t+1} \le (1 + \alpha) E_t + \beta \implies E_T \le \frac{\beta}{\alpha}\bigl((1 + \alpha)^T - 1\bigr)$ |
 
 ### Shape-Polymorphic N-Body Integrator (`∀ N, ∀ T`)
 

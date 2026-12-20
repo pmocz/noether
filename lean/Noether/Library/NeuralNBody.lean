@@ -461,4 +461,358 @@ theorem nbody_float_momentum_drift {N : ℕ} (g : ℝ → ℝ) (m : Fin N → �
       _ ≤ (∑ i : Fin N, |m i|) * ε + (T : ℝ) * (∑ i : Fin N, |m i|) * ε := add_le_add hone ih
       _ = ((T + 1 : ℕ) : ℝ) * (∑ i : Fin N, |m i|) * ε := by push_cast; ring
 
+/-! ## Exact-Solution & Reference Error Bounds (`|g_θ - g_exact| ≤ 1/64`, Force Error, Grönwall) -/
+
+/-- The exact softened short-range gravitational force kernel
+`g_exact(s) = ((s + 1/16)^(-3/2) - (s + 169/400)^(-3/2)) / sc * (1 - s)^2`. -/
+noncomputable def exactSrGravityKernel (s : ℝ) : ℝ :=
+  let f1 := 1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ))
+  let f2 := 1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ))
+  let sc := 1 / Real.sqrt (((1 : ℝ) / 16) ^ (3 : ℕ)) - 1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ))
+  ((f1 - f2) / sc) * (1 - s) ^ (2 : ℕ)
+
+private theorem inv_sqrt_cube_ge {u q : ℝ} (hu : 0 ≤ u) (hq : 0 < q) (h : u ^ 2 * q ^ 3 ≤ 1) :
+    u ≤ 1 / Real.sqrt (q ^ 3) := by
+  have hq3 : 0 < q ^ 3 := pow_pos hq 3
+  have hsq : 0 < Real.sqrt (q ^ 3) := Real.sqrt_pos.mpr hq3
+  rw [le_div_iff₀ hsq]
+  have hmul : (u * Real.sqrt (q ^ 3)) ^ 2 ≤ 1 ^ 2 := by
+    rw [mul_pow, Real.sq_sqrt (le_of_lt hq3), one_pow]
+    exact h
+  nlinarith [mul_nonneg hu (le_of_lt hsq)]
+
+private theorem inv_sqrt_cube_le {v q : ℝ} (hv : 0 ≤ v) (hq : 0 < q) (h : 1 ≤ v ^ 2 * q ^ 3) :
+    1 / Real.sqrt (q ^ 3) ≤ v := by
+  have hq3 : 0 < q ^ 3 := pow_pos hq 3
+  have hsq : 0 < Real.sqrt (q ^ 3) := Real.sqrt_pos.mpr hq3
+  rw [div_le_iff₀ hsq]
+  have hmul : 1 ^ 2 ≤ (v * Real.sqrt (q ^ 3)) ^ 2 := by
+    rw [mul_pow, Real.sq_sqrt (le_of_lt hq3), one_pow]
+    exact h
+  nlinarith [mul_nonneg hv (le_of_lt hsq)]
+
+private theorem inv_sqrt_cube_antitone {a b : ℝ} (ha : 0 < a) (hab : a ≤ b) :
+    1 / Real.sqrt (b ^ 3) ≤ 1 / Real.sqrt (a ^ 3) := by
+  have ha3 : 0 < a ^ 3 := pow_pos ha 3
+  have hab3 : a ^ 3 ≤ b ^ 3 := pow_le_pow_left₀ (le_of_lt ha) hab 3
+  exact one_div_le_one_div_of_le (Real.sqrt_pos.mpr ha3) (Real.sqrt_le_sqrt hab3)
+
+/-- Rational evaluator for `srGravityKernel` (identical to the real definition on `ℚ`). -/
+private def srGravityQ (s : ℚ) : ℚ :=
+  let c : ℚ := (25 : ℚ) / 1024 +
+    ((670 : ℚ) / 1024) * (max ((-1409 : ℚ) / 1024 * s + 614 / 1024) 0) ^ 2 +
+    ((1539 : ℚ) / 1024) * (max ((-2252 : ℚ) / 1024 * s + 117 / 1024) 0) ^ 2 +
+    ((2841 : ℚ) / 1024) * (max ((-2953 : ℚ) / 1024 * s + 91 / 1024) 0) ^ 2 +
+    ((3740 : ℚ) / 1024) * (max ((-3436 : ℚ) / 1024 * s + 94 / 1024) 0) ^ 2 +
+    ((3906 : ℚ) / 1024) * (max ((-3766 : ℚ) / 1024 * s + 156 / 1024) 0) ^ 2 +
+    ((3092 : ℚ) / 1024) * (max ((-3570 : ℚ) / 1024 * s + 287 / 1024) 0) ^ 2 +
+    ((1872 : ℚ) / 1024) * (max ((-3902 : ℚ) / 1024 * s + 134 / 1024) 0) ^ 2 +
+    ((789 : ℚ) / 1024) * (max ((-3829 : ℚ) / 1024 * s + 638 / 1024) 0) ^ 2
+  ((1 : ℚ) - s) ^ 2 * c
+
+private theorem srGravityQ_cast (s : ℚ) : (srGravityQ s : ℝ) = srGravityKernel (s : ℝ) := by
+  unfold srGravityQ srGravityKernel srGravityCore srGravityNeurons srGravityB2
+  simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero]
+  push_cast
+  ring
+
+/-- Fast rational lower/upper bracket for `1 / √(q³)` with denominator `100000`. -/
+private def invCubeSqrtBracket (q : ℚ) : ℚ × ℚ :=
+  let q3 := q ^ 3
+  let scale : ℕ := 100000
+  let num : ℕ := (scale * scale * q3.den) / q3.num.toNat
+  let r := Nat.sqrt num
+  ((r : ℚ) / scale, ((r + 1 : ℕ) : ℚ) / scale)
+
+private def scLoQ : ℚ := (64 : ℚ) - (invCubeSqrtBracket (169 / 400)).2
+private def scHiQ : ℚ := (64 : ℚ) - (invCubeSqrtBracket (169 / 400)).1
+
+private def checkApproxCell (k : ℕ) : Bool :=
+  let M : ℚ := 512
+  let sL : ℚ := ((k : ℚ) / M) ^ 2
+  let sR : ℚ := (((k + 1 : ℕ) : ℚ) / M) ^ 2
+  let q1L := sL + 1 / 16
+  let q1R := sR + 1 / 16
+  let q2L := sL + 169 / 400
+  let q2R := sR + 169 / 400
+  let (f1R_lo, _) := invCubeSqrtBracket q1R
+  let (_, f1L_hi) := invCubeSqrtBracket q1L
+  let (_, f2L_hi) := invCubeSqrtBracket q2L
+  let (f2R_lo, _) := invCubeSqrtBracket q2R
+  let rawLo := f1R_lo - f2L_hi
+  let rawHi := f1L_hi - f2R_lo
+  let gExLo := max 0 (rawLo / scHiQ) * (1 - sR) ^ 2
+  let gExHi := (rawHi / scLoQ) * (1 - sL) ^ 2
+  let gNnL := srGravityQ sL
+  let gNnR := srGravityQ sR
+  decide (0 ≤ f1R_lo ∧ f1R_lo ^ 2 * q1R ^ 3 ≤ 1 ∧
+          0 ≤ f1L_hi ∧ 1 ≤ f1L_hi ^ 2 * q1L ^ 3 ∧
+          0 ≤ f2L_hi ∧ 1 ≤ f2L_hi ^ 2 * q2L ^ 3 ∧
+          0 ≤ f2R_lo ∧ f2R_lo ^ 2 * q2R ^ 3 ≤ 1 ∧
+          0 ≤ rawHi ∧
+          gNnL - gExLo ≤ 1 / 64 ∧
+          gExHi - gNnR ≤ 1 / 64)
+
+private def checkScBrackets : Bool :=
+  let q2 : ℚ := 169 / 400
+  let (lo, hi) := invCubeSqrtBracket q2
+  decide (0 ≤ lo ∧ lo ^ 2 * q2 ^ 3 ≤ 1 ∧
+          0 ≤ hi ∧ 1 ≤ hi ^ 2 * q2 ^ 3 ∧
+          0 < scLoQ ∧ scLoQ ≤ scHiQ)
+
+private theorem checkScBrackets_ok : checkScBrackets = true := by native_decide
+
+private theorem checkAllApproxCells : (List.range 512).all checkApproxCell = true := by native_decide
+
+/-- **Global `L^∞` Exact-Kernel Approximation Bound (`≤ 1/64 = 1.56%`)**:
+For *every* `s ∈ [0, 1]`, our Lean-certified neural short-range gravity kernel `srGravityKernel`
+stays within `1/64` (`1.56%`) of the exact softened Ewald/Plummer short-range kernel
+`exactSrGravityKernel`. -/
+theorem srGravityKernel_approx_exact {s : ℝ} (hs0 : 0 ≤ s) (hs1 : s ≤ 1) :
+    |srGravityKernel s - exactSrGravityKernel s| ≤ 1 / 64 := by
+  have hsc_b := checkScBrackets_ok
+  unfold checkScBrackets at hsc_b
+  simp only [decide_eq_true_eq] at hsc_b
+  rcases hsc_b with ⟨hlo0, hlo_sq, hhi0, hhi_sq, hscLo_pos, _⟩
+  have hsc_eq : 1 / Real.sqrt (((1 : ℝ) / 16) ^ (3 : ℕ)) = 64 := by
+    have h1 : ((1 : ℝ) / 16) ^ (3 : ℕ) = ((1 : ℝ) / 64) ^ 2 := by norm_num
+    rw [h1, Real.sqrt_sq (by norm_num)]
+    norm_num
+  set sc : ℝ := 1 / Real.sqrt (((1 : ℝ) / 16) ^ (3 : ℕ)) -
+      1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ))
+  have hf20_ge : ((invCubeSqrtBracket (169 / 400)).1 : ℝ) ≤
+      1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ)) := by
+    apply inv_sqrt_cube_ge (by exact_mod_cast hlo0) (by norm_num)
+    have h := (Rat.cast_le (K := ℝ)).mpr hlo_sq
+    simpa using h
+  have hf20_le : 1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ)) ≤
+      ((invCubeSqrtBracket (169 / 400)).2 : ℝ) := by
+    apply inv_sqrt_cube_le (by exact_mod_cast hhi0) (by norm_num)
+    have h := (Rat.cast_le (K := ℝ)).mpr hhi_sq
+    simpa using h
+  have hsc_ge : (scLoQ : ℝ) ≤ sc := by
+    change (scLoQ : ℝ) ≤ 1 / Real.sqrt (((1 : ℝ) / 16) ^ (3 : ℕ)) -
+      1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ))
+    rw [hsc_eq]; unfold scLoQ; push_cast; linarith
+  have hsc_le : sc ≤ (scHiQ : ℝ) := by
+    change 1 / Real.sqrt (((1 : ℝ) / 16) ^ (3 : ℕ)) -
+      1 / Real.sqrt (((169 : ℝ) / 400) ^ (3 : ℕ)) ≤ (scHiQ : ℝ)
+    rw [hsc_eq]; unfold scHiQ; push_cast; linarith
+  have hscLo_posR : (0 : ℝ) < (scLoQ : ℝ) := by exact_mod_cast hscLo_pos
+  have hsc_pos : 0 < sc := lt_of_lt_of_le hscLo_posR hsc_ge
+  -- Locate `s` in cell `k` of the 512-cell quadratic grid `s_k = (k / 512)²`
+  set r := Real.sqrt s
+  have hr0 : 0 ≤ r := Real.sqrt_nonneg s
+  have hr1 : r ≤ 1 := by
+    have : Real.sqrt s ≤ Real.sqrt 1 := Real.sqrt_le_sqrt hs1
+    rwa [Real.sqrt_one] at this
+  set k := min 511 (Nat.floor (512 * r))
+  have hk_lt : k < 512 := by omega
+  have hrL : ((k : ℚ) / 512 : ℝ) ≤ r := by
+    have hfl : (Nat.floor (512 * r) : ℝ) ≤ 512 * r := Nat.floor_le (by linarith)
+    have hkle : (k : ℝ) ≤ (Nat.floor (512 * r) : ℝ) := by exact_mod_cast Nat.min_le_right 511 _
+    push_cast; linarith
+  have hrR : r ≤ (((k + 1 : ℕ) : ℚ) / 512 : ℝ) := by
+    push_cast
+    by_cases h511 : Nat.floor (512 * r) ≤ 511
+    · have hk_eq : k = Nat.floor (512 * r) := Nat.min_eq_right h511
+      rw [hk_eq]
+      have hlt := Nat.lt_floor_add_one (512 * r)
+      linarith
+    · have hk_eq : k = 511 := Nat.min_eq_left (by omega)
+      rw [hk_eq]; norm_num; linarith
+  set sLQ : ℚ := ((k : ℚ) / 512) ^ 2
+  set sRQ : ℚ := (((k + 1 : ℕ) : ℚ) / 512) ^ 2
+  have hsL_le : (sLQ : ℝ) ≤ s := by
+    have h0 : (0 : ℝ) ≤ ((k : ℚ) / 512 : ℝ) := by positivity
+    have hsq : ((k : ℚ) / 512 : ℝ) ^ 2 ≤ r ^ 2 := pow_le_pow_left₀ h0 hrL 2
+    rw [Real.sq_sqrt hs0] at hsq
+    simpa [sLQ] using hsq
+  have hs_le_R : s ≤ (sRQ : ℝ) := by
+    have hsq : r ^ 2 ≤ (((k + 1 : ℕ) : ℚ) / 512 : ℝ) ^ 2 := pow_le_pow_left₀ hr0 hrR 2
+    rw [Real.sq_sqrt hs0] at hsq
+    simpa [sRQ] using hsq
+  have hsL0 : (0 : ℝ) ≤ (sLQ : ℝ) := by positivity
+  have hsR1 : (sRQ : ℝ) ≤ 1 := by
+    have h1 : (((k + 1 : ℕ) : ℚ) / 512 : ℝ) ≤ 1 := by
+      have : (k + 1 : ℝ) ≤ 512 := by exact_mod_cast hk_lt
+      push_cast; linarith
+    have h0 : (0 : ℝ) ≤ (((k + 1 : ℕ) : ℚ) / 512 : ℝ) := by positivity
+    have hsq : (((k + 1 : ℕ) : ℚ) / 512 : ℝ) ^ 2 ≤ 1 ^ 2 := pow_le_pow_left₀ h0 h1 2
+    simpa [sRQ] using hsq
+  -- Extract verified rational bounds for cell `k`
+  have hcell : checkApproxCell k = true := by
+    have hall := List.all_eq_true.mp checkAllApproxCells
+    exact hall k (List.mem_range.mpr hk_lt)
+  unfold checkApproxCell at hcell
+  simp only [decide_eq_true_eq] at hcell
+  rcases hcell with ⟨hf1R0, hf1R_sq, hf1L0, hf1L_sq, hf2L0, hf2L_sq, hf2R0, hf2R_sq,
+    hrawHi0, hup, hdn⟩
+  -- Bound `srGravityKernel s` via `srGravityKernel_antitone`
+  have hnn_le : srGravityKernel s ≤ (srGravityQ sLQ : ℝ) := by
+    rw [srGravityQ_cast]
+    exact srGravityKernel_antitone hsL0 hsL_le hs1
+  have hnn_ge : (srGravityQ sRQ : ℝ) ≤ srGravityKernel s := by
+    rw [srGravityQ_cast]
+    exact srGravityKernel_antitone hs0 hs_le_R hsR1
+  -- Bound `exactSrGravityKernel s` via endpoint monotonicity
+  have hf1_ge : ((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) ≤
+      1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) := by
+    have h1 : ((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) ≤
+        1 / Real.sqrt (((sRQ : ℝ) + (1 : ℝ) / 16) ^ (3 : ℕ)) := by
+      apply inv_sqrt_cube_ge (by exact_mod_cast hf1R0) (by linarith)
+      have h := (Rat.cast_le (K := ℝ)).mpr hf1R_sq
+      simpa [sRQ] using h
+    exact h1.trans (inv_sqrt_cube_antitone (by linarith) (by linarith))
+  have hf1_le : 1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) ≤
+      ((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) := by
+    have h1 : 1 / Real.sqrt (((sLQ : ℝ) + (1 : ℝ) / 16) ^ (3 : ℕ)) ≤
+        ((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) := by
+      apply inv_sqrt_cube_le (by exact_mod_cast hf1L0) (by linarith)
+      have h := (Rat.cast_le (K := ℝ)).mpr hf1L_sq
+      simpa [sLQ] using h
+    exact (inv_sqrt_cube_antitone (by linarith) (by linarith)).trans h1
+  have hf2_le : 1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ)) ≤
+      ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ) := by
+    have h1 : 1 / Real.sqrt (((sLQ : ℝ) + (169 : ℝ) / 400) ^ (3 : ℕ)) ≤
+        ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ) := by
+      apply inv_sqrt_cube_le (by exact_mod_cast hf2L0) (by linarith)
+      have h := (Rat.cast_le (K := ℝ)).mpr hf2L_sq
+      simpa [sLQ] using h
+    exact (inv_sqrt_cube_antitone (by linarith) (by linarith)).trans h1
+  have hf2_ge : ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ) ≤
+      1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ)) := by
+    have h1 : ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ) ≤
+        1 / Real.sqrt (((sRQ : ℝ) + (169 : ℝ) / 400) ^ (3 : ℕ)) := by
+      apply inv_sqrt_cube_ge (by exact_mod_cast hf2R0) (by linarith)
+      have h := (Rat.cast_le (K := ℝ)).mpr hf2R_sq
+      simpa [sRQ] using h
+    exact h1.trans (inv_sqrt_cube_antitone (by linarith) (by linarith))
+  have hraw_nonneg : 0 ≤ 1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) -
+      1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ)) := by
+    have := inv_sqrt_cube_antitone (a := s + (1 : ℝ) / 16) (b := s + (169 : ℝ) / 400)
+      (by linarith) (by linarith)
+    linarith
+  have h1s_lo : (1 - (sRQ : ℝ)) ^ 2 ≤ (1 - s) ^ 2 :=
+    pow_le_pow_left₀ (by linarith) (by linarith) 2
+  have h1s_hi : (1 - s) ^ 2 ≤ (1 - (sLQ : ℝ)) ^ 2 :=
+    pow_le_pow_left₀ (by linarith) (by linarith) 2
+  have hex_ge : ((max 0 (((invCubeSqrtBracket (sRQ + 1 / 16)).1 -
+      (invCubeSqrtBracket (sLQ + 169 / 400)).2) / scHiQ) * (1 - sRQ) ^ 2 : ℚ) : ℝ) ≤
+      exactSrGravityKernel s := by
+    unfold exactSrGravityKernel
+    dsimp only
+    push_cast
+    have hq_ge : max 0 (((invCubeSqrtBracket (sRQ + 1 / 16)).1 -
+        (invCubeSqrtBracket (sLQ + 169 / 400)).2) / (scHiQ : ℝ)) ≤
+        (1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) -
+         1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ))) / sc := by
+      refine max_le (div_nonneg hraw_nonneg (le_of_lt hsc_pos)) ?_
+      by_cases hpos : 0 ≤ ((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) -
+          ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ)
+      · calc (((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) -
+              ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ)) / (scHiQ : ℝ)
+            ≤ (((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) -
+              ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ)) / sc :=
+                div_le_div_of_nonneg_left hpos hsc_pos hsc_le
+          _ ≤ (1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) -
+               1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ))) / sc :=
+                div_le_div_of_nonneg_right (by linarith) (le_of_lt hsc_pos)
+      · have hneg : (((invCubeSqrtBracket (sRQ + 1 / 16)).1 : ℝ) -
+            ((invCubeSqrtBracket (sLQ + 169 / 400)).2 : ℝ)) / (scHiQ : ℝ) ≤ 0 :=
+          div_nonpos_of_nonpos_of_nonneg (le_of_not_ge hpos) (le_trans (le_of_lt hsc_pos) hsc_le)
+        exact hneg.trans (div_nonneg hraw_nonneg (le_of_lt hsc_pos))
+    exact mul_le_mul hq_ge h1s_lo (sq_nonneg _) (div_nonneg hraw_nonneg (le_of_lt hsc_pos))
+  have hex_le : exactSrGravityKernel s ≤
+      ((((invCubeSqrtBracket (sLQ + 1 / 16)).2 -
+        (invCubeSqrtBracket (sRQ + 169 / 400)).1) / scLoQ * (1 - sLQ) ^ 2 : ℚ) : ℝ) := by
+    unfold exactSrGravityKernel
+    dsimp only
+    push_cast
+    have hrawHiR : (0 : ℝ) ≤ ((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) -
+        ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ) := by exact_mod_cast hrawHi0
+    have hq_le : (1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) -
+        1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ))) / sc ≤
+        (((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) -
+         ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ)) / (scLoQ : ℝ) := by
+      calc (1 / Real.sqrt ((s + (1 : ℝ) / 16) ^ (3 : ℕ)) -
+            1 / Real.sqrt ((s + (169 : ℝ) / 400) ^ (3 : ℕ))) / sc
+          ≤ (((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) -
+             ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ)) / sc :=
+              div_le_div_of_nonneg_right (by linarith) (le_of_lt hsc_pos)
+        _ ≤ (((invCubeSqrtBracket (sLQ + 1 / 16)).2 : ℝ) -
+             ((invCubeSqrtBracket (sRQ + 169 / 400)).1 : ℝ)) / (scLoQ : ℝ) :=
+              div_le_div_of_nonneg_left hrawHiR hscLo_posR hsc_ge
+    exact mul_le_mul hq_le h1s_hi (sq_nonneg _) (div_nonneg hrawHiR (le_of_lt hscLo_posR))
+  have hupR : (srGravityQ sLQ : ℝ) -
+      ((max 0 (((invCubeSqrtBracket (sRQ + 1 / 16)).1 -
+        (invCubeSqrtBracket (sLQ + 169 / 400)).2) / scHiQ) * (1 - sRQ) ^ 2 : ℚ) : ℝ) ≤ 1 / 64 := by
+    have h := (Rat.cast_le (K := ℝ)).mpr hup
+    simpa [sLQ, sRQ] using h
+  have hdnR : ((((invCubeSqrtBracket (sLQ + 1 / 16)).2 -
+      (invCubeSqrtBracket (sRQ + 169 / 400)).1) / scLoQ * (1 - sLQ) ^ 2 : ℚ) : ℝ) -
+      (srGravityQ sRQ : ℝ) ≤ 1 / 64 := by
+    have h := (Rat.cast_le (K := ℝ)).mpr hdn
+    simpa [sLQ, sRQ] using h
+  rw [abs_le]
+  constructor <;> linarith
+
+/-- **Exact Pairwise Force Error Bound vs. Exact Reference (`∀ N`)**:
+If `|g_θ(s) - g_exact(s)| ≤ ε_g` for all pairwise squared distances `s_{ij}`, then every
+particle's neural acceleration is within `ε_g * ∑ |m_j| * |x_i - x_j|` of the exact-kernel
+reference acceleration. -/
+theorem nbody_accel_error_bound {N : ℕ} (g_nn g_ex : ℝ → ℝ) (m x y : Fin N → ℝ) (ε_g : ℝ)
+    (hg : ∀ i j : Fin N, |g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+      g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)| ≤ ε_g)
+    (i : Fin N) :
+    |accelX g_nn m x y i - accelX g_ex m x y i| ≤
+      ε_g * ∑ j : Fin N, |m j| * |x i - x j| := by
+  unfold accelX
+  have hdiff :
+      -(∑ j : Fin N, m j * g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) * (x i - x j)) -
+      -(∑ j : Fin N, m j * g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2) * (x i - x j)) =
+      -(∑ j : Fin N, m j * (g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+        g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)) * (x i - x j)) := by
+    rw [neg_sub_neg, ← Finset.sum_sub_distrib, ← Finset.sum_neg_distrib]
+    refine Finset.sum_congr rfl fun j _ => by ring
+  rw [hdiff, abs_neg]
+  calc |∑ j : Fin N, m j * (g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+          g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)) * (x i - x j)|
+      ≤ ∑ j : Fin N, |m j * (g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+          g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)) * (x i - x j)| :=
+        Finset.abs_sum_le_sum_abs _ _
+    _ = ∑ j : Fin N, |m j| * |g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+          g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)| * |x i - x j| := by
+        refine Finset.sum_congr rfl fun j _ => by rw [abs_mul, abs_mul]
+    _ ≤ ∑ j : Fin N, |m j| * ε_g * |x i - x j| := by
+        refine Finset.sum_le_sum fun j _ => ?_
+        have h1 : |m j| * |g_nn ((x i - x j) ^ 2 + (y i - y j) ^ 2) -
+            g_ex ((x i - x j) ^ 2 + (y i - y j) ^ 2)| ≤ |m j| * ε_g :=
+          mul_le_mul_of_nonneg_left (hg i j) (abs_nonneg _)
+        exact mul_le_mul_of_nonneg_right h1 (abs_nonneg _)
+    _ = ε_g * ∑ j : Fin N, |m j| * |x i - x j| := by
+        rw [Finset.mul_sum]
+        refine Finset.sum_congr rfl fun j _ => by ring
+
+/-- **Discrete Grönwall Trajectory Error Bound vs. Exact Reference (`∀ T`)**:
+If two N-body trajectories (neural vs. exact reference) start identically (`E 0 = 0`) and
+per-step state error grows as `E (t + 1) ≤ (1 + α) * E t + β` (where `α > 0` is the
+Lipschitz growth factor and `β ≥ 0` is the single-step force-approximation error), then
+after `T` timesteps `E T ≤ (β / α) * ((1 + α) ^ T - 1)`. -/
+theorem nbody_gronwall_trajectory_bound (E : ℕ → ℝ) {α β : ℝ}
+    (hα : 0 < α) (hE0 : E 0 = 0)
+    (hstep : ∀ t : ℕ, E (t + 1) ≤ (1 + α) * E t + β) (T : ℕ) :
+    E T ≤ (β / α) * ((1 + α) ^ T - 1) := by
+  induction T with
+  | zero =>
+    simp [hE0]
+  | succ T ih =>
+    have h1α : 0 ≤ 1 + α := by linarith
+    calc E (T + 1) ≤ (1 + α) * E T + β := hstep T
+      _ ≤ (1 + α) * ((β / α) * ((1 + α) ^ T - 1)) + β :=
+          add_le_add (mul_le_mul_of_nonneg_left ih h1α) le_rfl
+      _ = (β / α) * ((1 + α) ^ (T + 1) - 1) := by
+          field_simp
+          ring
+
 end Noether.Library.NeuralNBody
