@@ -315,7 +315,12 @@ def _site_expr(site: Site) -> str:
     e = site.expr
     with float_semantics(body=True):
         args = [emit_expr(a) for a in e.args]
-    params = {**e.params, "_scalar": False, "_arg_dtypes": tuple(a.ty.dtype for a in e.args)}
+    params = {
+        **e.params,
+        "_scalar": False,
+        "_rank": e.ty.rank,
+        "_arg_dtypes": tuple(a.ty.dtype for a in e.args),
+    }
     return lookup(e.op).lean(args, params)
 
 

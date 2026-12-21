@@ -157,6 +157,33 @@ theorem sum_onAxis {s : Shape} (a : Fin s.length)
     (map (fun z => -z) x).sumAxis a = -x.sumAxis a := by
   ext r; simp [sumAxis, map]
 
+@[noether_simp] theorem sumAxis_replicate_mul {s : Shape} (a : Fin s.length) (c : ℝ) (x : Tensor s) :
+    (replicate c * x).sumAxis a = replicate c * x.sumAxis a := by
+  ext r; simp [sumAxis, Finset.mul_sum]
+
+/-! ## Reshapes are linear
+
+`unflatten` and `flatten` only move entries, so sums and scalings pass through them: what a
+multigrid restriction `u.reshape(n, 2).mean(axis=1)` needs to be linear. -/
+
+@[noether_simp] theorem unflatten_add {m a b : ℕ} (x y : Tensor [m]) (h : a * b = m) :
+    (x + y).unflatten h = x.unflatten h + y.unflatten h := rfl
+
+@[noether_simp] theorem unflatten_sub {m a b : ℕ} (x y : Tensor [m]) (h : a * b = m) :
+    (x - y).unflatten h = x.unflatten h - y.unflatten h := rfl
+
+@[noether_simp] theorem unflatten_replicate_mul {m a b : ℕ} (c : ℝ) (x : Tensor [m]) (h : a * b = m) :
+    (replicate c * x).unflatten h = replicate c * x.unflatten h := rfl
+
+@[noether_simp] theorem flatten_add {m a b : ℕ} (x y : Tensor [a, b]) (h : a * b = m) :
+    (x + y).flatten h = x.flatten h + y.flatten h := rfl
+
+@[noether_simp] theorem flatten_sub {m a b : ℕ} (x y : Tensor [a, b]) (h : a * b = m) :
+    (x - y).flatten h = x.flatten h - y.flatten h := rfl
+
+@[noether_simp] theorem flatten_replicate_mul {m a b : ℕ} (c : ℝ) (x : Tensor [a, b]) (h : a * b = m) :
+    (replicate c * x).flatten h = replicate c * x.flatten h := rfl
+
 /-! ## General axis broadcasting (`broadcastAxis`) -/
 
 /-- Broadcast `t : Tensor s` by inserting a new axis of length `m` at position `a`. -/

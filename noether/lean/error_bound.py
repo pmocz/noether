@@ -94,7 +94,12 @@ class _Enc:
 
 
 def _params(e: Prim) -> dict:
-    return {**e.params, "_scalar": e.ty.rank == 0, "_arg_dtypes": tuple(a.ty.dtype for a in e.args)}
+    return {
+        **e.params,
+        "_scalar": e.ty.rank == 0,
+        "_rank": e.ty.rank,
+        "_arg_dtypes": tuple(a.ty.dtype for a in e.args),
+    }
 
 
 def flat_name(kernel: str) -> str:

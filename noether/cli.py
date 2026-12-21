@@ -160,7 +160,12 @@ def cmd_emit(args) -> int:
         for f in sorted(x for x in seen if x):
             print()
             print(Path(f).read_text())
-    return 0
+    # A kernel that could not be lowered has no module: say so, and fail, or a CI step that
+    # emits would pass on a kernel `noether check` refuses.
+    errors = [r for r in results if r.status == Status.ERROR]
+    for r in errors:
+        print(f"{r.kernel}: {r.property_name}: not generated: {r.detail}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def cmd_status(args) -> int:

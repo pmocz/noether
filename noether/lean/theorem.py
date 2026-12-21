@@ -692,9 +692,12 @@ def emit_explain_module(thm: LeanTheorem) -> str:
     stmt = thm.statement.split("\n", 1)
     head = stmt[0].replace(f"theorem {thm.name}", "example", 1)
     body = stmt[1] if len(stmt) > 1 else ""
+    # `try`: when normalisation makes no progress (the statement is already unfolded, as a goal
+    # with hypotheses often is), `simp only` fails, `trace_state` never runs and the user would
+    # see whichever alternative of `noether_auto` Lean reported last instead of the goal.
     chunks.append(
         f"set_option linter.unusedSimpArgs false in\n{head}\n{body} := by\n"
-        f"{INDENT}intros\n{INDENT}simp only [noether_simp, noether_equiv]\n"
+        f"{INDENT}intros\n{INDENT}try simp only [noether_simp, noether_equiv]\n"
         f"{INDENT}trace_state\n{INDENT}sorry\n"
     )
     chunks.append(FOOTER)

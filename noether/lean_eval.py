@@ -160,6 +160,7 @@ def _case(node: Prim, dims: Mapping[str, int], rng, skipped: dict[str, str]) -> 
         {
             **params,
             "_scalar": node.ty.rank == 0,
+            "_rank": node.ty.rank,
             "_arg_dtypes": tuple(a.ty.dtype for a in node.args),
         },
     )

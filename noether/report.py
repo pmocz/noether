@@ -163,12 +163,13 @@ def ledger_from(results: Sequence[Result]) -> Ledger:
 
 def render(results: Sequence[Result], *, verbose: bool = False) -> str:
     lines: list[str] = []
-    by_kernel: dict[str, list[Result]] = {}
+    # By kernel and file: two kernels of one name in different files are two kernels.
+    by_kernel: dict[tuple[str, str], list[Result]] = {}
     for r in results:
-        by_kernel.setdefault(r.kernel, []).append(r)
+        by_kernel.setdefault((r.kernel, _file(r.source)), []).append(r)
 
     width = max((len(r.property_name) for r in results), default=10)
-    for kernel, group in by_kernel.items():
+    for (kernel, _), group in by_kernel.items():
         src = group[0].source or ""
         lines.append(f"{kernel}  {_dim(src)}")
         for r in group:
@@ -194,6 +195,14 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
     summary = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
     lines.append(summary or "nothing to check")
     return "\n".join(lines)
+
+
+def _file(source: str | None) -> str:
+    """`path:line` as the path alone."""
+    if not source:
+        return ""
+    head, _, tail = source.rpartition(":")
+    return head if head and tail.isdigit() else source
 
 
 def _dim(text: str) -> str:

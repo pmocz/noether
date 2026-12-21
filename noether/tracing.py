@@ -54,8 +54,18 @@ def trace(
     specs: Mapping[str, SpecTree] | None = None,
     *,
     name: str | None = None,
+    shapes: Mapping[str, object] | None = None,
 ) -> Func:
-    """Trace ``fn`` at its declared shapes and lower the jaxpr to Noether IR."""
+    """Trace ``fn`` at its declared shapes and lower the jaxpr to Noether IR.
+
+    The shapes come from ``specs`` (``Real[...]`` specs), from ``shapes`` in the shorthand
+    ``prove`` takes (``{"u": "n", "dt": ()}``), or else from ``fn``'s annotations."""
+    if specs is not None and shapes is not None:
+        raise SpecError("trace: give specs or shapes, not both")
+    if shapes is not None:
+        from .typing import specs_from_shapes
+
+        specs = specs_from_shapes(fn, dict(shapes))
     specs = dict(specs) if specs is not None else signature_specs(fn)
     flat = flatten_specs(specs)
     order = list(specs)

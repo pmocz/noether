@@ -117,7 +117,11 @@ macro "noether_eval" : tactic =>
        Tensor.diff, Tensor.rows,
        Tensor.cols, Tensor.transpose, Tensor.select, Tensor.cmp₂, Tensor.replicate, Tensor.map,
        Tensor.map₂, Tensor.mand, Tensor.mor, Tensor.ofInt, Tensor.ofMask, Tensor.replicateMask, Tensor.allTrue,
-       Tensor.row, Tensor.elem, List.getD, Fin.succ, Fin.castSucc, Fin.last, reduceClosedFinVal]
+       Tensor.row, Tensor.elem, Tensor.face1, Tensor.cast0, Tensor.cast1, Tensor.pad0,
+       Tensor.pad1, Tensor.padWrap0, Tensor.padWrap1, Tensor.unflatten, Tensor.flatten,
+       Tensor.iota, Tensor.window, Tensor.mnot, Tensor.meq, Tensor.mne, Tensor.allOf, Tensor.anyOf, Tensor.append0,
+       Tensor.append1, Noether.fmod, Noether.trunc, Noether.floorR, Noether.ceilR,
+       List.getD, Fin.succ, Fin.castSucc, Fin.last, reduceClosedFinVal]
      try norm_num [List.getD, Real.sign_of_pos, Real.sign_of_neg, Real.sign_zero]
      try decide))
 

@@ -39,7 +39,7 @@ import numpy as np
 from jax.extend.core import Primitive
 from jax.interpreters import ad, batching, mlir
 
-__all__ = ["diff", "mean", "primitives", "roll", "sum"]
+__all__ = ["diff", "mean", "pad", "primitives", "roll", "sum"]
 
 _PRIMITIVES: dict[str, Primitive] = {}
 
@@ -137,6 +137,55 @@ def mean(x):
     """Arithmetic mean over all elements, kept atomic (avoids a ``div`` by a
     shape-derived constant, which would drag ``n ≠ 0`` into every theorem)."""
     return mean_p.bind(x)
+
+
+# --------------------------------------------------------------------------
+# pad -- ghost cells, periodic ones included
+# --------------------------------------------------------------------------
+
+
+def _pad_impl(x, *, pad_width, mode, constant_values):
+    if mode == "wrap":
+        return jnp.pad(x, pad_width, mode="wrap")
+    return jnp.pad(x, pad_width, constant_values=constant_values)
+
+
+pad_p = Primitive("noether_pad")
+pad_p.def_impl(functools.partial(_eval_via, _pad_impl))
+
+
+@pad_p.def_abstract_eval
+def _pad_abstract(x, *, pad_width, mode, constant_values):
+    # Computed here rather than through `jax.eval_shape(jnp.pad)`: at a symbolic size JAX's own
+    # `mode="wrap"` compares `mod(1, n) > 0`, which it cannot decide, and stops.
+    shape = tuple(d + lo + hi for d, (lo, hi) in zip(x.shape, pad_width))
+    return _shaped_array(shape, x.dtype)
+
+
+mlir.register_lowering(pad_p, mlir.lower_fun(_pad_impl, multiple_results=False))
+ad.primitive_jvps[pad_p] = functools.partial(_jvp_via, _pad_impl, pad_p)
+batching.primitive_batchers[pad_p] = functools.partial(_batch_via, _pad_impl, pad_p)
+_PRIMITIVES["noether_pad"] = pad_p
+
+
+def pad(x, pad_width, mode: str = "constant", constant_values: float = 0.0):
+    """``jnp.pad`` with ``mode="constant"`` or ``mode="wrap"``, kept atomic.
+
+    ``mode="wrap"`` is what periodic ghost cells are: ``pad(u, 1, mode="wrap")`` is
+    ``u[-1], u[0], ..., u[n-1], u[0]``. JAX's own ``jnp.pad`` cannot trace that at a symbolic
+    length; this one can, and lowers to Lean's ``Tensor.padWrap0``. ``pad_width`` is an int, a
+    ``(before, after)`` pair, or one pair per axis, as for ``jnp.pad``; widths must be static.
+    """
+    if mode not in ("constant", "wrap"):
+        raise ValueError(f"noether.numpy.pad supports mode='constant' and 'wrap', not {mode!r}")
+    rank = np.ndim(x)
+    width = np.broadcast_to(np.asarray(pad_width, dtype=int), (rank, 2)) if rank else ()
+    widths = tuple((int(lo), int(hi)) for lo, hi in width)
+    if any(lo < 0 or hi < 0 for lo, hi in widths):
+        raise ValueError("noether.numpy.pad needs non-negative widths")
+    return pad_p.bind(
+        x, pad_width=widths, mode=mode, constant_values=float(constant_values)
+    )
 
 
 def sum(x):
