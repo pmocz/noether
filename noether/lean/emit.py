@@ -212,6 +212,7 @@ def emit_expr(e: Expr) -> str:
         params = {
             **e.params,
             "_scalar": e.ty.rank == 0,
+            "_rank": e.ty.rank,
             "_arg_dtypes": tuple(a.ty.dtype for a in e.args),
         }
         text = opdef.lean([emit_expr(a) for a in e.args], params)

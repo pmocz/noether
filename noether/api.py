@@ -17,7 +17,7 @@ from typing import Any
 
 import jax
 
-from .errors import SpecError
+from .errors import UnsupportedShape, SpecError
 from .numpy_code import agree, call_kernel, from_numpy
 from .spec.properties import Custom, Property
 from .spec.trace import Obligation, is_tracing, kernel_call, tracing
@@ -57,8 +57,25 @@ class KernelSpec:
         out: list[Obligation] = []
         with jax.enable_x64(self.x64), tracing():
             for prop in self.properties:
-                out.extend(prop.obligations(self.fn, self.specs, self.source))
+                try:
+                    out.extend(prop.obligations(self.fn, self.specs, self.source))
+                except Exception as exc:  # noqa: BLE001 - re-raised unless it is JAX's own
+                    raise _tracing_error(exc, self.name) from exc
         return out
+
+
+def _tracing_error(exc: Exception, kernel: str) -> Exception:
+    """JAX's own refusal to trace at a symbolic size, as a Noether error naming the kernel, so a
+    check reports it on that kernel's line instead of stopping. Anything else is unchanged."""
+    if type(exc).__name__ != "InconclusiveDimensionOperation":
+        return exc
+    first = str(exc).strip().splitlines()[0]
+    return UnsupportedShape(
+        f"JAX could not trace {kernel} at a symbolic size: {first}\n"
+        "  hint: some jax.numpy functions decide on the size while tracing. jnp.pad with "
+        "mode='wrap' is one: noether.numpy.pad(u, 1, mode='wrap') pads periodically at any "
+        "size. Otherwise, declare fixed sizes for this kernel."
+    )
 
 
 #: Every kernel decorated in this process, in decoration order.

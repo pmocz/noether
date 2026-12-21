@@ -18,11 +18,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import math
+
 import numpy as np
 
 from ..errors import ShapeError, UnsupportedPrimitive
 from .core import BOOL, REAL, Type
-from .shapes import Dim, dim_add, dim_sub, dim_to_lean as _dim_lean
+from .shapes import Dim, dim_add, dim_sub, dim_to_lean as _dim_lean, eval_dim
 
 ShapeRule = Callable[[Sequence[Type], Mapping[str, Any]], Type]
 Impl = Callable[..., Any]
@@ -238,6 +240,14 @@ def _comparison(op: str):
     def lean(args, params):
         if params.get("_scalar"):
             return f"(decide ({args[0]} {op} {args[1]}))"
+        if BOOL in params.get("_arg_dtypes", ()):
+            # Two masks: `Tensor.cmp₂` compares reals. Only `=` and `≠` order booleans here.
+            if op not in ("=", "≠"):
+                raise UnsupportedPrimitive(
+                    f"comparison {op} of boolean masks",
+                    hint="masks are compared with == and != only",
+                )
+            return f"(Tensor.{'meq' if op == '=' else 'mne'} {args[0]} {args[1]})"
         return f"(Tensor.cmp₂ (· {op} ·) {args[0]} {args[1]})"
 
     return lean
@@ -429,12 +439,33 @@ register(
 
 def _concat_shape(tys, params) -> Type:
     dim = params["dimension"]
-    if any(t.rank != 1 for t in tys) or dim != 0:
-        raise ShapeError("concatenate is supported for rank-1 arrays only")
-    total: Dim = tys[0].shape[0]
+    rank = tys[0].rank
+    if any(t.rank != rank for t in tys) or rank == 0:
+        raise ShapeError("concatenate needs arrays of one rank")
+    if dim not in (0, 1) or dim >= rank:
+        raise ShapeError(
+            f"concatenate along axis {dim} of rank-{rank} arrays is not modelled; "
+            "axes 0 and 1 are"
+        )
+    rest = tys[0].shape[:dim] + tys[0].shape[dim + 1 :]
+    if any(t.shape[:dim] + t.shape[dim + 1 :] != rest for t in tys):
+        raise ShapeError(f"concatenate of {[str(t) for t in tys]}: the other axes differ")
+    total: Dim = tys[0].shape[dim]
     for t in tys[1:]:
-        total = dim_add(total, t.shape[0])
-    return Type(tys[0].dtype, (total,))
+        total = dim_add(total, t.shape[dim])
+    return Type(tys[0].dtype, tys[0].shape[:dim] + (total,) + tys[0].shape[dim + 1 :])
+
+
+def _concat_lean(args, params) -> str:
+    """`a ++ᵗ b` of vectors; `Tensor.append0` / `append1` along an axis of a grid, nested left
+    as `++ᵗ` is, so the sizes add up in the order the shape rule adds them."""
+    if params.get("_rank", 1) == 1:
+        return "(" + " ++ᵗ ".join(args) + ")"
+    fn = f"Tensor.append{params['dimension']}"
+    out = args[0]
+    for a in args[1:]:
+        out = f"({fn} {out} {a})"
+    return out
 
 
 register(
@@ -443,7 +474,8 @@ register(
         "structural",
         _concat_shape,
         lambda *xs, dimension: np.concatenate(xs, axis=dimension),
-        lambda args, params: "(" + " ++ᵗ ".join(args) + ")",
+        _concat_lean,
+        note="vectors end to end; along axis 0 or 1 of a grid (a rank-2 periodic extension)",
     )
 )
 
@@ -535,6 +567,50 @@ register(
             f"(Tensor.row {args[0]} 0)" if params["axis"] == 0 else f"(Tensor.face1 {args[0]} 0)"
         ),
         note="drop a size-1 axis 0 or 1 of a parameter: `x[0]` or `x[:, 0]`",
+    )
+)
+
+
+def _take_shape(tys, params) -> Type:
+    """`x[k]` (axis 0) or `x[:, k]` (axis 1) of a rank >= 2 tensor, for a constant `k`."""
+    (t,) = tys
+    axis, k = int(params["axis"]), int(params["index"])
+    if axis not in (0, 1) or t.rank < 2:
+        raise ShapeError(f"take needs axis 0 or 1 of a rank >= 2 tensor, got axis {axis} of {t}")
+    if not _index_in_range(k, t.shape[axis]):
+        raise ShapeError(f"index {k} is not below the size {t.shape[axis]} of axis {axis} of {t}")
+    return Type(t.dtype, t.shape[:axis] + t.shape[axis + 1 :])
+
+
+def _index_in_range(k: int, dim: Dim) -> bool:
+    """Whether `k < dim` at every size: for a fixed size, compared; for a symbolic one, at its
+    smallest value, every name 0 (sums and products of names only grow), as Lean's `omega`
+    will have to show it for every natural number."""
+    if isinstance(dim, int):
+        return 0 <= k < dim
+    from .shapes import DimOp, DimVar
+
+    def ok(d) -> bool:
+        return isinstance(d, (int, DimVar)) or (
+            isinstance(d, DimOp) and d.op in ("+", "*") and ok(d.lhs) and ok(d.rhs)
+        )
+
+    return ok(dim) and 0 <= k < eval_dim(dim, {v: 0 for v in dim.vars()})
+
+
+register(
+    OpDef(
+        "take",
+        "structural",
+        _take_shape,
+        lambda x, *, axis, index: np.take(np.asarray(x), index, axis=axis),
+        lambda args, params: (
+            f"(Tensor.row {args[0]} ⟨{params['index']}, by omega⟩)"
+            if params["axis"] == 0
+            else f"(Tensor.face1 {args[0]} ⟨{params['index']}, by omega⟩)"
+        ),
+        note="one row `x[k]` or column `x[:, k]` at a constant k: the variables of a state "
+        "stacked on its leading axis, `U = (rho, m, E)`",
     )
 )
 
@@ -847,3 +923,182 @@ register(
         note="a symbolic size used as a number (`x.shape[0]`, the n `jnp.mean` divides by)",
     )
 )
+
+
+# --------------------------------------------------------------------------
+# Finite-volume and particle-mesh idioms: ghost cells, reshapes, indices, masks
+# --------------------------------------------------------------------------
+
+
+def _cast_shape(tys, params) -> Type:
+    (t,) = tys
+    axis, size = int(params["axis"]), params["size"]
+    if axis not in (0, 1) or t.rank <= axis:
+        raise ShapeError(f"cast needs axis 0 or 1 of {t}")
+    return Type(t.dtype, t.shape[:axis] + (size,) + t.shape[axis + 1 :])
+
+
+register(
+    OpDef(
+        "cast",
+        "structural",
+        _cast_shape,
+        lambda x, *, axis, size: np.asarray(x),
+        lambda args, params: (
+            f"(Tensor.cast0 {args[0]} (m := {_dim_lean(params['size'])}))"
+            if params["axis"] == 0
+            else f"(Tensor.cast1 {args[0]} (p := {_dim_lean(params['size'])}))"
+        ),
+        note="the same entries, one size written another way (`1 + n` as `n + 1`), the "
+        "equality proved by omega",
+    )
+)
+
+
+def _pad_shape(tys, params) -> Type:
+    t = tys[0]
+    axis = int(params["axis"])
+    if axis not in (0, 1) or t.rank <= axis:
+        raise ShapeError(f"pad along axis {axis} of {t} is not modelled")
+    if len(tys) > 1 and tys[1].rank != 0:
+        raise ShapeError("the padding value must be a scalar")
+    return Type(t.dtype, t.shape[:axis] + (params["size"],) + t.shape[axis + 1 :])
+
+
+def _pad_impl(x, *rest, axis, lo, hi, size, wrap=False):
+    width = [(0, 0)] * np.ndim(x)
+    width[axis] = (lo, hi)
+    if wrap:
+        return np.pad(np.asarray(x), width, mode="wrap")
+    return np.pad(np.asarray(x), width, constant_values=np.asarray(rest[0]).item())
+
+
+def _pad_lean(args, params) -> str:
+    axis, lo, hi = params["axis"], params["lo"], params["hi"]
+    size = _dim_lean(params["size"])
+    named = "m" if axis == 0 else "p"
+    if params.get("wrap"):
+        return f"(Tensor.padWrap{axis} {args[0]} {lo} {hi} ({named} := {size}))"
+    return f"(Tensor.pad{axis} {args[0]} {lo} {hi} {args[1]} ({named} := {size}))"
+
+
+register(
+    OpDef(
+        "pad",
+        "structural",
+        _pad_shape,
+        _pad_impl,
+        _pad_lean,
+        note="`jnp.pad` along axis 0 or 1: `lo` entries before and `hi` after, a constant or "
+        "(`wrap`) the entries from the other end -- the ghost cells of a grid",
+    )
+)
+
+
+def _reshape2_shape(tys, params) -> Type:
+    return Type(tys[0].dtype, tuple(params["shape"]))
+
+
+register(
+    OpDef(
+        "unflatten",
+        "structural",
+        _reshape2_shape,
+        lambda x, *, shape: np.reshape(np.asarray(x), shape),
+        lambda args, params: (
+            f"(Tensor.unflatten {args[0]} (a := {_dim_lean(params['shape'][0])}) "
+            f"(b := {_dim_lean(params['shape'][1])}))"
+        ),
+        note="a vector of a*b entries as an [a, b] matrix, row-major",
+    )
+)
+register(
+    OpDef(
+        "flatten",
+        "structural",
+        _reshape2_shape,
+        lambda x, *, shape: np.reshape(np.asarray(x), shape),
+        lambda args, params: f"(Tensor.flatten {args[0]} (m := {_dim_lean(params['shape'][0])}))",
+        note="an [a, b] matrix as a vector of a*b entries, row by row",
+    )
+)
+
+register(
+    OpDef(
+        "iota",
+        "structural",
+        lambda tys, params: Type(REAL, tuple(params["shape"])),
+        lambda *, shape: np.broadcast_to(
+            np.arange(int(shape[0])).reshape((-1,) + (1,) * (len(shape) - 1)), shape
+        ).astype(np.float64),
+        lambda args, params: (
+            f"(Tensor.iota : Tensor [{', '.join(_dim_lean(d) for d in params['shape'])}])"
+        ),
+        note="`jnp.arange(n)`: each entry its index along the leading axis, an integer "
+        "modelled as a real",
+    )
+)
+
+register(
+    OpDef(
+        "window",
+        "logical",
+        lambda tys, params: Type(BOOL, tuple(params["shape"])),
+        lambda *, shape, lo, k: np.broadcast_to(
+            ((np.arange(int(shape[0])) >= lo) & (np.arange(int(shape[0])) < lo + int(k))).reshape(
+                (-1,) + (1,) * (len(shape) - 1)
+            ),
+            shape,
+        ),
+        lambda args, params: (
+            f"(Tensor.window {params['lo']} {_dim_lean(params['k'])} : "
+            f"Mask [{', '.join(_dim_lean(d) for d in params['shape'])}])"
+        ),
+        note="the entries lo <= i < lo + k of the leading axis: where `x.at[lo:lo + k]` writes",
+    )
+)
+
+
+def _fmod(x, y):
+    """C's `fmod`, `x - y·trunc(x / y)`: on floats NumPy's own, and on the exact rationals
+    `noether validate` checks the Lean definitions with, the same formula term by term."""
+    x, y = np.asarray(x), np.asarray(y)
+    if x.dtype != object and y.dtype != object:
+        return np.fmod(x, y)
+    q = np.vectorize(lambda a, b: math.trunc(a / b), otypes=[object])(x, y)
+    return x - y * q
+
+
+_elementwise_binary(
+    "rem",
+    _fmod,
+    lean_fn="Noether.fmod",
+    guards=[Guard("nonzero", 1)],
+)
+_elementwise_unary("floor", np.floor, "Noether.floorR")
+_elementwise_unary("ceil", np.ceil, "Noether.ceilR")
+
+register(
+    OpDef(
+        "not",
+        "logical",
+        lambda tys, params: Type(BOOL, tys[0].shape),
+        np.logical_not,
+        lambda args, params: f"(!{args[0]})" if params.get("_scalar") else f"(Tensor.mnot {args[0]})",
+    )
+)
+
+for _name, _np_fn, _lean_fn in [
+    ("all", np.all, "Tensor.allOf"),
+    ("any", np.any, "Tensor.anyOf"),
+]:
+    register(
+        OpDef(
+            _name,
+            "reduce",
+            lambda tys, params: Type(BOOL, ()),
+            (lambda f: lambda x: bool(f(x)))(_np_fn),
+            (lambda fn: lambda args, params: f"({fn} {args[0]})")(_lean_fn),
+            note="`jnp.all` / `jnp.any` of a mask, to one Bool",
+        )
+    )

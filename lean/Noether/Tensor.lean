@@ -25,6 +25,20 @@ namespace Noether
 real: a theorem that mentions it holds for every value it could take. -/
 opaque nan : ℝ
 
+/-- Rounding toward zero, as C and `lax.rem` do: `⌊x⌋` for `x ≥ 0`, `⌈x⌉` below. -/
+noncomputable def trunc (x : ℝ) : ℝ := if 0 ≤ x then (⌊x⌋ : ℝ) else (⌈x⌉ : ℝ)
+
+/-- `lax.rem x y`, C's `fmod`: `x - y * trunc (x / y)`, with the sign of `x`. `jnp.mod` and
+`jnp.remainder` add the correction to the sign of `y` themselves, around it. At `y = 0` JAX gives
+NaN, and this `x`; the lowering states `y ≠ 0` as a side condition. -/
+noncomputable def fmod (x y : ℝ) : ℝ := x - y * trunc (x / y)
+
+/-- `jnp.floor`, as a real. -/
+noncomputable def floorR (x : ℝ) : ℝ := (⌊x⌋ : ℝ)
+
+/-- `jnp.ceil`, as a real. -/
+noncomputable def ceilR (x : ℝ) : ℝ := (⌈x⌉ : ℝ)
+
 /-- A real tensor of shape `s`. An `abbrev`, so that `simp` sees a function when it matches a
 lemma about `f i` against `t i`. -/
 abbrev Tensor (s : Shape) : Type := Idx s → ℝ
@@ -217,6 +231,139 @@ def append {n m : ℕ} (a : Tensor [n]) (b : Tensor [m]) : Tensor [n + m] :=
     else b (⟨i.1.val - n, by have := i.1.isLt; omega⟩, ())
 
 @[inherit_doc] infixl:65 " ++ᵗ " => append
+
+/-! ## Sizes written two ways
+
+A size JAX writes `n + 1` and the lowering builds as `1 + n` (a one-cell shift
+`concatenate([u[:1], u[:-1]])`, a pad) is one size, but not one type: `Tensor [1 + n]` and
+`Tensor [n + 1]` differ until the sizes are shown equal. These carry the same entries across,
+the equality proved by `omega`. -/
+
+/-- The same tensor, its leading size written another way. -/
+@[implicit_reducible] def cast0 {n m : ℕ} {s : Shape} (t : Tensor (n :: s)) (h : n = m := by omega) :
+    Tensor (m :: s) :=
+  fun i => t (⟨i.1.val, by omega⟩, i.2)
+
+/-- The same tensor, its second size written another way. -/
+@[implicit_reducible] def cast1 {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: s))
+    (h : m = p := by omega) : Tensor (n :: p :: s) :=
+  fun i => t (i.1, ⟨i.2.1.val, by omega⟩, i.2.2)
+
+@[simp] theorem cast0_apply {n m : ℕ} {s : Shape} (t : Tensor (n :: s)) (h : n = m) (i : Idx (m :: s)) :
+    cast0 t h i = t (⟨i.1.val, by omega⟩, i.2) := rfl
+
+@[simp] theorem cast1_apply {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (h : m = p)
+    (i : Idx (n :: p :: s)) : cast1 t h i = t (i.1, ⟨i.2.1.val, by omega⟩, i.2.2) := rfl
+
+/-! ## Padding
+
+`jnp.pad`: `lo` entries before and `hi` after, along one axis. A constant pad (ghost cells held
+at a value) fills them with `c`; a periodic one (`mode="wrap"`) with the entries from the other
+end, entry `i` of the result being entry `(i - lo) mod n` of the input. -/
+
+/-- Constant padding along the leading axis. -/
+def pad0 {n m : ℕ} {s : Shape} (t : Tensor (n :: s)) (lo hi : ℕ) (c : ℝ)
+    (_h : lo + n + hi = m := by omega) : Tensor (m :: s) :=
+  fun i => if hk : lo ≤ i.1.val ∧ i.1.val < lo + n then t (⟨i.1.val - lo, by omega⟩, i.2) else c
+
+/-- Constant padding along the second axis. -/
+def pad1 {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (lo hi : ℕ) (c : ℝ)
+    (_h : lo + m + hi = p := by omega) : Tensor (n :: p :: s) :=
+  fun i =>
+    if hk : lo ≤ i.2.1.val ∧ i.2.1.val < lo + m then t (i.1, ⟨i.2.1.val - lo, by omega⟩, i.2.2)
+    else c
+
+/-- Periodic padding along the leading axis, `jnp.pad(t, (lo, hi), mode="wrap")`: the ghost
+cells of a periodic grid. (An empty input has nothing to wrap; its padding is `0`.) -/
+def padWrap0 {n m : ℕ} {s : Shape} (t : Tensor (n :: s)) (lo hi : ℕ)
+    (_h : lo + n + hi = m := by omega) : Tensor (m :: s) :=
+  fun i => if hn : 0 < n then t (⟨(i.1.val + n - lo % n) % n, Nat.mod_lt _ hn⟩, i.2) else 0
+
+/-- Periodic padding along the second axis. -/
+def padWrap1 {n m p : ℕ} {s : Shape} (t : Tensor (n :: m :: s)) (lo hi : ℕ)
+    (_h : lo + m + hi = p := by omega) : Tensor (n :: p :: s) :=
+  fun i =>
+    if hm : 0 < m then t (i.1, ⟨(i.2.1.val + m - lo % m) % m, Nat.mod_lt _ hm⟩, i.2.2) else 0
+
+/-! ## Reshaping a vector into a matrix and back
+
+Row-major, as NumPy: entry `(i, j)` of an `[a, b]` matrix is entry `i * b + j` of the vector.
+A multigrid restriction averages pairs this way, `u.reshape(n, 2).mean(axis=1)`. -/
+
+/-- `t.reshape(a, b)` of a vector of `a * b` entries. -/
+def unflatten {m a b : ℕ} (t : Tensor [m]) (h : a * b = m := by omega) : Tensor [a, b] :=
+  fun i => t (⟨i.1.val * b + i.2.1.val, by
+    have h1 := i.1.isLt
+    have h2 := i.2.1.isLt
+    calc i.1.val * b + i.2.1.val < i.1.val * b + b := by omega
+      _ = (i.1.val + 1) * b := by ring
+      _ ≤ a * b := Nat.mul_le_mul_right _ h1
+      _ = m := h⟩, ())
+
+/-- `t.reshape(-1)` of an `[a, b]` matrix, row by row. -/
+def flatten {m a b : ℕ} (t : Tensor [a, b]) (h : a * b = m := by omega) : Tensor [m] :=
+  fun i =>
+    have hb : 0 < b := Nat.pos_of_ne_zero fun hb => by
+      have := i.1.isLt; simp [hb] at h; omega
+    t (⟨i.1.val / b, by
+        have := i.1.isLt
+        exact (Nat.div_lt_iff_lt_mul hb).2 (by rw [h]; exact this)⟩,
+      ⟨i.1.val % b, Nat.mod_lt _ hb⟩, ())
+
+/-! ## Indices and windows -/
+
+/-- `jnp.arange(n)` along the leading axis: each entry its own index, as a real. -/
+@[implicit_reducible] def iota {n : ℕ} {s : Shape} : Tensor (n :: s) := fun i => (i.1.val : ℝ)
+
+@[simp] theorem iota_apply {n : ℕ} {s : Shape} (i : Idx (n :: s)) :
+    (iota : Tensor (n :: s)) i = (i.1.val : ℝ) := rfl
+
+/-- The entries `lo ≤ i < lo + k` of the leading axis: where `x.at[lo:lo + k]` writes. -/
+@[implicit_reducible] def window {n : ℕ} {s : Shape} (lo k : ℕ) : Mask (n :: s) :=
+  fun i => decide (lo ≤ i.1.val ∧ i.1.val < lo + k)
+
+@[simp] theorem window_apply {n : ℕ} {s : Shape} (lo k : ℕ) (i : Idx (n :: s)) :
+    (window lo k : Mask (n :: s)) i = decide (lo ≤ i.1.val ∧ i.1.val < lo + k) := rfl
+
+/-! ## Logic on masks -/
+
+/-- `~m`, pointwise. -/
+@[implicit_reducible] def mnot (m : Mask s) : Mask s := fun i => !m i
+
+@[simp] theorem mnot_apply (m : Mask s) (i : Idx s) : mnot m i = !m i := rfl
+
+/-- `a == b` and `a != b` of two masks, pointwise: JAX compares booleans with `eq` and `ne`
+(`jnp.mod` asks whether a remainder's sign differs from the divisor's). -/
+@[implicit_reducible] def meq (a b : Mask s) : Mask s := fun i => a i == b i
+@[implicit_reducible] def mne (a b : Mask s) : Mask s := fun i => a i != b i
+
+@[simp] theorem meq_apply (a b : Mask s) (i : Idx s) : meq a b i = (a i == b i) := rfl
+@[simp] theorem mne_apply (a b : Mask s) (i : Idx s) : mne a b i = (a i != b i) := rfl
+
+/-- `jnp.all(m)`: every entry holds. -/
+def allOf (m : Mask s) : Bool := decide (∀ i, m i = true)
+
+/-- `jnp.any(m)`: some entry holds. -/
+def anyOf (m : Mask s) : Bool := decide (∃ i, m i = true)
+
+/-! ## Concatenation along an axis of a grid
+
+`jnp.concatenate([a, b], axis=0)` and `axis=1` on arrays of rank two or more. A vector keeps
+`append` (`++ᵗ`), so the theorems already proved about it stay as they are. -/
+
+/-- `a`'s rows, then `b`'s. -/
+def append0 {n m : ℕ} {s : Shape} (a : Tensor (n :: s)) (b : Tensor (m :: s)) :
+    Tensor ((n + m) :: s) :=
+  fun i =>
+    if h : i.1.val < n then a (⟨i.1.val, h⟩, i.2)
+    else b (⟨i.1.val - n, by have := i.1.isLt; omega⟩, i.2)
+
+/-- `a`'s columns, then `b`'s. -/
+def append1 {k n m : ℕ} {s : Shape} (a : Tensor (k :: n :: s)) (b : Tensor (k :: m :: s)) :
+    Tensor (k :: (n + m) :: s) :=
+  fun i =>
+    if h : i.2.1.val < n then a (i.1, ⟨i.2.1.val, h⟩, i.2.2)
+    else b (i.1, ⟨i.2.1.val - n, by have := i.2.1.isLt; omega⟩, i.2.2)
 
 /-! ## Rows
 

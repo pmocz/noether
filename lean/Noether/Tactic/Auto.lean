@@ -503,6 +503,117 @@ elab "noether_at_index " x:ident : tactic => withMainContext do
       let (_, g) ← (← g.assert (← mkFreshUserName `hi) t pf).intro1P
       return [g]
 
+/-! ### Piecewise identities at one index, and scaling through them -/
+
+/-- `-a + b` as the negation of `a - b`: a mirrored wave speed `-v + c` is `-(v - c)`, the
+negation of the original one, which `min_neg_neg` and `max_neg_neg` can then move outside. -/
+theorem neg_add_eq_neg_sub' (a b : ℝ) : -a + b = -(a - b) := by ring
+
+/-- The sign of a product with a positive factor. Mathlib has the sign of `-x` but not of `c * x`;
+a homogeneity claim scales every input by `c`. -/
+theorem sign_mul_of_pos {c : ℝ} (h : 0 < c) (x : ℝ) : Real.sign (c * x) = Real.sign x := by
+  rcases lt_trichotomy x 0 with hx | hx | hx
+  · rw [Real.sign_of_neg (mul_neg_of_pos_of_neg h hx), Real.sign_of_neg hx]
+  · simp [hx]
+  · rw [Real.sign_of_pos (mul_pos h hx), Real.sign_of_pos hx]
+
+/-- The sign of a product with a negative factor. -/
+theorem sign_mul_of_neg {c : ℝ} (h : c < 0) (x : ℝ) : Real.sign (c * x) = -Real.sign x := by
+  rcases lt_trichotomy x 0 with hx | hx | hx
+  · rw [Real.sign_of_pos (mul_pos_of_neg_of_neg h hx), Real.sign_of_neg hx]; norm_num
+  · simp [hx]
+  · rw [Real.sign_of_neg (mul_neg_of_neg_of_pos h hx), Real.sign_of_pos hx]
+
+open Lean Elab Tactic Meta in
+/-- Every `min a b` and `max a b` in `e` free of bound variables. -/
+partial def minMaxTerms (e : Expr) (acc : Array Expr) : Array Expr :=
+  let acc :=
+    if (e.isAppOfArity ``Min.min 4 || e.isAppOfArity ``Max.max 4) && !e.hasLooseBVars
+        && !acc.contains e then acc.push e else acc
+  match e with
+  | .app f a => minMaxTerms a (minMaxTerms f acc)
+  | .mdata _ b => minMaxTerms b acc
+  | _ => acc
+
+open Lean Elab Tactic Meta in
+/-- For each `min a b` in the goal add `min a b ≤ a` and `min a b ≤ b`, and for each `max a b`
+add `a ≤ max a b` and `b ≤ max a b`: what `linarith` needs to rule out a pair of branches of a
+Riemann solver that cannot both be taken, `S_L ≥ 0` with `S_R ≤ 0` when `S_L < S_R`. -/
+elab "noether_minmax_facts" : tactic => withMainContext do
+  for t in minMaxTerms (← instantiateMVars (← getMainTarget)) #[] do
+    let a := t.appFn!.appArg!
+    let b := t.appArg!
+    let lems := if t.isAppOfArity ``Min.min 4 then [``min_le_left, ``min_le_right]
+      else [``le_max_left, ``le_max_right]
+    for lem in lems do
+      let pf ← mkAppM lem #[a, b]
+      let ty ← inferType pf
+      liftMetaTactic fun g => do
+        let (_, g) ← (← g.assert `h_mm ty pf).intro1P
+        return [g]
+
+/-- A piecewise identity between tensors, at one index: an approximate Riemann solver's
+consistency `F(U, U) = f(U)`, or its mirror symmetry, which swaps the branches.
+
+Each equation goes down to one index with the side conditions taken there. Constants fold
+(`rL - rL`, `min x x`); a mirrored state's wave speeds are rewritten as negations of the
+original's, `min (-a) (-b) = -max a b`, with the arguments of every `min` and `max` in one order,
+so the two sides' branch conditions become the same atoms. Then every `if` splits. A branch
+closes by `ring` or `field_simp`, or is impossible, which `linarith` sees from `min ≤ each
+argument ≤ max`. -/
+macro "noether_pointwise_branch" : tactic =>
+  `(tactic|
+    (intros
+     (repeat' apply And.intro) <;>
+       (funext i
+        noether_at_index i
+        try simp only [noether_simp, Tensor.select_apply, Tensor.cmp₂, Tensor.mul_apply,
+          Tensor.add_apply, Tensor.sub_apply, Tensor.div_apply, Tensor.neg_apply,
+          Tensor.map_apply, Tensor.map₂_apply, Tensor.replicate_apply, decide_eq_true_eq] at *
+        try simp only [sub_self, zero_add, add_zero, mul_zero, zero_mul, sub_zero, zero_sub,
+          zero_div, div_zero, neg_zero, min_self, max_self] at *
+        try simp only [neg_div, ← neg_add', Noether.neg_add_eq_neg_sub', min_neg_neg, max_neg_neg,
+          neg_nonneg, neg_nonpos, min_comm, max_comm, ge_iff_le] at *
+        noether_minmax_facts
+        split_ifs <;>
+          first | rfl | ring1 | (exfalso; linarith) | (field_simp; done) | (field_simp; ring1))
+     done))
+
+open Lean Elab Tactic Meta in
+/-- Split on the sign of the scale `_lambda` of a `Homogeneous` claim, then take it out of every
+`|λ x|`, `sign (λ x)`, `min (λ a) (λ b)`, `max`, and every comparison `λ a * (λ b) > 0`, which
+becomes `a * b > 0` since `λ * λ > 0`. What is left in each branch of each `jnp.where` is `ring`,
+or impossible. This is what proves a slope limiter homogeneous: `minmod(λa, λb) = λ minmod(a, b)`
+for every real `λ`. -/
+elab "noether_scale" : tactic => withMainContext do
+  let some d := (← getLCtx).findFromUserName? `_lambda
+    | throwError "noether_scale: no scale `_lambda` in context"
+  let x ← Term.exprToSyntax d.toExpr
+  evalTactic (← `(tactic|
+    (rcases lt_trichotomy $x 0 with h | h | h
+     · try simp only [abs_mul, abs_of_neg h, Noether.sign_mul_of_neg h, Real.sign_of_neg h,
+         mul_mul_mul_comm $x _ $x, mul_pos_iff_of_pos_left (mul_pos_of_neg_of_neg h h),
+         ← mul_min_of_nonneg _ _ (neg_nonneg.mpr h.le),
+         ← mul_max_of_nonneg _ _ (neg_nonneg.mpr h.le), gt_iff_lt, ge_iff_le] at *
+       split_ifs <;> first | rfl | ring1 | (exfalso; linarith) | (nlinarith; done)
+     · subst h
+       simp
+     · try simp only [abs_mul, abs_of_pos h, Noether.sign_mul_of_pos h, Real.sign_of_pos h,
+         mul_mul_mul_comm $x _ $x, mul_pos_iff_of_pos_left (mul_pos h h),
+         ← mul_min_of_nonneg _ _ h.le, ← mul_max_of_nonneg _ _ h.le, gt_iff_lt, ge_iff_le] at *
+       split_ifs <;> first | rfl | ring1 | (exfalso; linarith) | (nlinarith; done))))
+
+/-- `f(λ a, λ b) = λᵏ f(a, b)` for a piecewise `f`, one index at a time: see `noether_scale`. -/
+macro "noether_homogeneous" : tactic =>
+  `(tactic|
+    (intros
+     funext i
+     try simp only [noether_simp, Tensor.select_apply, Tensor.cmp₂, Tensor.mul_apply,
+       Tensor.add_apply, Tensor.sub_apply, Tensor.div_apply, Tensor.neg_apply, Tensor.map_apply,
+       Tensor.map₂_apply, Tensor.replicate_apply, Tensor.smul_apply, decide_eq_true_eq]
+     noether_scale
+     done))
+
 open Lean Elab Tactic Meta in
 /-- For each hypothesis `h : a = b` between tensors indexed like `i`, adds `congrFun h i`: the
 equation at that index, where `linarith` can use it. -/
@@ -593,6 +704,25 @@ macro "noether_fixed_sum" : tactic =>
        Tensor.replicate, Fintype.sum_prod_type, Fin.sum_univ_succ]
      ring1))
 
+/-- A pointwise identity through operations that only move entries: ghost cells (`pad0`,
+`padWrap0`), slices and concatenation (a one-cell shift `u[:1] ++ u[:-1]`), reshapes, and the
+casts between sizes written two ways. At one index each unfolds to the entry it reads, under the
+same `if` on both sides; split, and what is left is `ring`. -/
+macro "noether_remap" : tactic =>
+  `(tactic|
+    (intros
+     (repeat' apply And.intro) <;>
+       (funext i
+        try simp only [noether_simp, Tensor.add_apply, Tensor.sub_apply, Tensor.mul_apply,
+          Tensor.div_apply, Tensor.neg_apply, Tensor.replicate_apply, Tensor.map_apply,
+          Tensor.map₂_apply, Tensor.pad0, Tensor.pad1, Tensor.padWrap0,
+          Tensor.padWrap1, Tensor.unflatten, Tensor.flatten, Tensor.append0, Tensor.append1,
+          Tensor.cast0_apply, Tensor.cast1_apply, Tensor.slice, Tensor.slice0, Tensor.slice1,
+          Tensor.append]
+        try split_ifs
+        all_goals first | rfl | ring1 | (simp; done) | (simp; ring1))
+     done))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -622,6 +752,17 @@ macro_rules
        | (intro i; simp [noether_simp]; done)
        | (intro i; simp [noether_simp]
           first | (linarith; done) | (positivity; done) | (ring1; done))
+       -- an equation between inputs among the hypotheses (`prev = x`): substitute it away
+       | (noether_has_eq_hyp; subst_vars; simp [noether_simp]; done)
+       | (noether_has_eq_hyp; subst_vars; funext i; simp [noether_simp, noether_equiv]; ring1; done)
+       -- a sign at one index from signs of the inputs: each `∀ i` hypothesis taken at that index
+       -- (`c i > 0`), which `positivity` reads off the context, unlike `linarith` through `/`
+       -- (`intros` has already taken the index, so every index in context gets them)
+       | (noether_specialize
+          try simp only [noether_simp, Tensor.div_apply, Tensor.add_apply, Tensor.sub_apply,
+            Tensor.mul_apply, Tensor.neg_apply, Tensor.map_apply, Tensor.map₂_apply,
+            Tensor.replicate_apply] at *
+          positivity; done)
        -- rational identities: clear the denominators, which the side conditions say are nonzero
        | (try subst_vars
           try simp only [noether_simp] at *
@@ -634,12 +775,18 @@ macro_rules
        | (noether_split; done)
        -- piecewise rational identities: a Riemann solver's branches
        | (noether_branch_field; done)
+       -- the same between tensors, one index at a time: consistency and mirror symmetry
+       | (noether_pointwise_branch; done)
+       -- a piecewise kernel scaled by `λ` of either sign: a limiter's homogeneity
+       | (noether_homogeneous; done)
        -- pointwise rational identities: an update divided back into primitives
        | (noether_pointwise_field; done)
        -- softmax-weighted sums: running maxima cancel as factors
        | (noether_exp_field; done)
        -- sums over fixed-size vectors written slice by slice
        | (noether_fixed_sum; done)
+       -- through pads, slices, concatenation and reshapes: entries moved, not changed
+       | (noether_remap; done)
        -- through the proved theorems of a called kernel
        | (noether_spec_simp; done)
        -- linearly from an equation among the hypotheses: a constraint kept at zero
@@ -649,6 +796,10 @@ macro_rules
        -- sums of products of shifted states: adjoints and energy estimates
        | (noether_energy; done)
        -- a conjunction, one part at a time
-       | (refine ⟨?_, ?_⟩ <;> noether_auto))))
+       | (refine ⟨?_, ?_⟩ <;> noether_auto)
+       -- Last, so that a failure reads as one: Lean reports the error of the last alternative
+       -- of a `first`, and the conjunction split's on a goal that is no conjunction is
+       -- "Invalid `⟨...⟩` notation", which says nothing about the goal.
+       | fail "noether_auto: no strategy closed this goal")))
 
 end Noether

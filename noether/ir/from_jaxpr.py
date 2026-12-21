@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ..errors import ShapeError, UnsupportedPrimitive
+from ..errors import ShapeError, UnsupportedPrimitive, UnsupportedShape
 from . import idiom
 from .core import (
     BOOL,
@@ -39,8 +39,8 @@ from .core import (
     tuple_type,
 )
 from .idiom import match_roll
-from .registry import lookup
-from .shapes import from_jax_dim, from_jax_shape
+from .registry import _index_in_range, lookup
+from .shapes import dim_add, dim_le_always, dim_sub, dim_to_lean, dim_vars, dims_equal, from_jax_dim, from_jax_shape
 
 # Handlers take (ctx, eqn, lowered_args) and return an Expr (or a tuple of them
 # for multi-output primitives).
@@ -315,6 +315,10 @@ _DIRECT = {
     "or": "or",
     "is_finite": "is_finite",
     "add_any": "add",
+    # `lax.rem` is C's fmod; `jnp.mod` adds the correction to the divisor's sign around it.
+    "rem": "rem",
+    "floor": "floor",
+    "ceil": "ceil",
 }
 
 
@@ -333,6 +337,14 @@ def _lower_one_minus_square(ctx, eqn, args):
 @handler(*_DIRECT)
 def _lower_direct(ctx, eqn, args):
     op = _DIRECT[eqn.primitive.name]
+    if op == "div" and dtype_of(eqn.outvars[0].aval) == INT:
+        # Integers are modelled as reals, which is exact for `+ - *` and `rem`, but `lax.div`
+        # of integers rounds toward zero: 7 // 2 would become 3.5.
+        raise UnsupportedPrimitive(
+            "integer division",
+            hint="lax.div of integers rounds toward zero, which the real model does not; "
+            "divide floats, or compute the index arithmetic outside the kernel",
+        )
     out_shape = _erase_units(from_jax_shape(eqn.outvars[0].aval.shape))
     if len({a.ty.shape for a in args}) > 1:
         # A parameter with declared unit axes meeting a value without them (a computed value,
@@ -386,14 +398,28 @@ def _lower_dim_as_value(ctx, eqn, args):
     return ctx.prim("dim_value", (), dim=from_jax_dim(eqn.params["dim"]))
 
 
-@handler("scatter")
+_SCATTER_OPS = {"scatter": None, "scatter-add": "add", "scatter_add": "add",
+                "scatter-mul": "mul", "scatter_mul": "mul", "scatter-min": "min",
+                "scatter_min": "min", "scatter-max": "max", "scatter_max": "max"}
+
+
+@handler(*_SCATTER_OPS)
 def _lower_scatter(ctx, eqn, args):
-    """Only the overwrite of a whole rank-0 value: ``state[...] = v`` (and ``+=``, whose sum JAX
-    computes before the scatter) on a scalar, which is how ``nnx.Variable`` updates its value.
-    The result is the update."""
-    operand, _indices, updates = args
+    """Two scatters are modelled.
+
+    The overwrite of a whole rank-0 value: ``state[...] = v`` (and ``+=``, whose sum JAX computes
+    before the scatter) on a scalar, which is how ``nnx.Variable`` updates its value. The result is
+    the update.
+
+    An update of a window of the leading axis at a constant start, ``x.at[lo:hi].set(v)``,
+    ``.add``, ``.multiply``, ``.min`` and ``.max``: inside the window the entry combined with the
+    update, outside it the entry. A scalar update (what ``.at[1:].multiply(2.0)`` broadcasts) is
+    ``select(window, x op c, x)``; an array one is padded to the operand's size first.
+    """
+    operand, indices, updates = args
     dn = eqn.params["dimension_numbers"]
-    plain = eqn.params.get("update_jaxpr") is None
+    op = _SCATTER_OPS[eqn.primitive.name]
+    plain = op is None and eqn.params.get("update_jaxpr") is None
     no_dims = not any(
         getattr(dn, f, ()) for f in (
             "update_window_dims", "inserted_window_dims", "scatter_dims_to_operand_dims",
@@ -402,10 +428,68 @@ def _lower_scatter(ctx, eqn, args):
     )
     if plain and no_dims and operand.ty.rank == 0 and updates.ty.rank == 0:
         return updates
-    raise UnsupportedPrimitive(
-        "scatter",
-        hint="only a whole-value overwrite of a rank-0 array (`x[...] = v`) is modelled",
+    return _scatter_window(ctx, eqn, op, operand, indices, updates, dn)
+
+
+def _scatter_window(ctx, eqn, op, x, indices, updates, dn) -> Expr:
+    refuse = UnsupportedPrimitive(
+        eqn.primitive.name,
+        hint="modelled: a whole rank-0 value overwritten (`x[...] = v`), and a window of the "
+        "leading axis at a constant start (`x.at[1:].set(v)`, `.add`, `.multiply`, `.min`, "
+        "`.max`)",
     )
+    rank = x.ty.rank
+    if (
+        rank == 0
+        or tuple(dn.scatter_dims_to_operand_dims) != (0,)
+        or tuple(dn.inserted_window_dims)
+        or tuple(getattr(dn, "operand_batching_dims", ()))
+        or tuple(dn.update_window_dims) != tuple(range(rank))
+        or len(eqn.invars[0].aval.shape) != rank
+    ):
+        raise refuse
+    held = _bound_value(ctx, indices)
+    if isinstance(held, Prim) and held.op == "replicate" and isinstance(held.args[0], Lit):
+        lo = int(held.args[0].value)
+    elif isinstance(held, Lit):
+        lo = int(held.value)
+    else:
+        raise UnsupportedPrimitive(
+            f"{eqn.primitive.name} at a dynamic index", hint="only constant starts are modelled"
+        )
+    window = from_jax_shape(eqn.invars[2].aval.shape)
+    k = window[0]
+    if lo < 0 or window[1:] != x.ty.shape[1:] or dim_le_always(dim_add(lo, k), x.ty.shape[0]) is None:
+        raise refuse
+    mask = ctx.bind(ctx.prim("window", (), shape=x.ty.shape, lo=lo, k=k))
+    held_update = _bound_value(ctx, updates)
+    if updates.ty.rank == 0:
+        value = updates
+    elif isinstance(held_update, Prim) and held_update.op == "replicate" and held_update.args[0].ty.rank == 0:
+        value = held_update.args[0]
+    else:
+        value = None
+    if value is not None:
+        # Every entry of the window gets the same value: no sizes to line up.
+        full = ctx.bind(ctx.prim("replicate", (value,), shape=x.ty.shape))
+    else:
+        hi = dim_sub(dim_sub(x.ty.shape[0], lo), k)
+        if dim_le_always(dim_add(lo, k), x.ty.shape[0]) is not True:
+            raise UnsupportedShape(
+                f"{eqn.primitive.name} writes {k} entries from {lo} into a leading axis of size "
+                f"{x.ty.shape[0]}, which fits only when every size is at least 1, as JAX assumes; "
+                "declare the size as 'n + 1' so that it fits at every size"
+            )
+        fill = Lit(1.0 if op == "mul" else 0.0, Type(REAL, ()))
+        full = ctx.bind(
+            ctx.prim("pad", (updates, fill), axis=0, lo=lo, hi=hi, size=x.ty.shape[0])
+        )
+    if op is None:
+        combined = full
+    else:
+        combined = ctx.bind(ctx.prim(op, (x, full)))
+    # JAX's operand order: the predicate, then the value where it is false, then where true.
+    return ctx.prim("select", (mask, x, combined))
 
 
 @handler("reshape")
@@ -422,9 +506,24 @@ def _lower_reshape(ctx, eqn, args):
         if x.ty.rank == 1:
             return ctx.prim("get", (x,), index=0)
         return ctx.prim("squeeze", (x,), dimensions=tuple(range(x.ty.rank)))
+    from .shapes import dim_mul
+
+    if eqn.params.get("dimensions") is None:
+        # A vector into a matrix, row-major (`u.reshape(n, 2)`: pairs of cells, as a multigrid
+        # restriction averages them), and back.
+        if x.ty.rank == 1 and len(new) == 2 and dims_equal(dim_mul(new[0], new[1]), x.ty.shape[0]) in (
+            "same",
+            "always",
+        ):
+            return ctx.prim("unflatten", (x,), shape=new)
+        if x.ty.rank == 2 and len(new) == 1 and dims_equal(
+            dim_mul(x.ty.shape[0], x.ty.shape[1]), new[0]
+        ) in ("same", "always"):
+            return ctx.prim("flatten", (x,), shape=new)
     raise UnsupportedPrimitive(
         f"reshape {x.ty} -> {new}",
-        hint="only reshapes to and from one-element shapes are modelled",
+        hint="modelled: reshapes to and from one-element shapes, and a vector of a*b entries "
+        "to an [a, b] matrix and back",
     )
 
 
@@ -610,6 +709,17 @@ def _lower_concat(ctx, eqn, args):
         args = [ctx.bind(ctx.prim("replicate", (a,), shape=(1,), explicit=True))
                 if a.ty.rank == 0 else a for a in args]
         return ctx.prim("concatenate", args, dimension=0)
+    # A computed piece with a size-1 axis, `u[:1]` of a grid, was lowered without it: put the
+    # axis back, as a broadcast of size 1, so the pieces have one rank again.
+    restored = []
+    for iv, a in zip(eqn.invars, args):
+        aval = getattr(iv, "aval", None)
+        if aval is not None and 0 < a.ty.rank < len(aval.shape):
+            for pos, w in enumerate(_axis_map(aval, a)):
+                if w is None:
+                    a = ctx.bind(ctx.prim("broadcast_axis", (a,), axis=pos, size=1))
+        restored.append(a)
+    args = restored
     _require_all_axes(eqn, args, "concatenate")
     return ctx.prim("concatenate", args, dimension=int(eqn.params["dimension"]))
 
@@ -632,12 +742,20 @@ def _lower_unstack(ctx, eqn, args):
     """JAX 0.12's ``unstack`` primitive (iterating over an array, ``list(z)``). A vector unstacked
     along axis 0 is its entries, one ``get`` each."""
     (x,) = args
-    if int(eqn.params["axis"]) != 0 or x.ty.rank != 1:
-        raise UnsupportedPrimitive(
-            f"unstack along axis {eqn.params['axis']} of a rank-{x.ty.rank} array",
-            hint="only unstacking a vector into its entries (`a, b = z`) is modelled",
-        )
-    return [ctx.bind(ctx.prim("get", (x,), index=i)) for i in range(len(eqn.outvars))]
+    axis = int(eqn.params["axis"])
+    if axis == 0 and x.ty.rank == 1:
+        return [ctx.bind(ctx.prim("get", (x,), index=i)) for i in range(len(eqn.outvars))]
+    if axis in (0, 1) and x.ty.rank >= 2 and len(eqn.invars[0].aval.shape) == x.ty.rank:
+        # `rho, m = U`: each row of a state stored with its variables on the leading axis.
+        return [
+            ctx.bind(ctx.prim("take", (x,), axis=axis, index=i))
+            for i in range(len(eqn.outvars))
+        ]
+    raise UnsupportedPrimitive(
+        f"unstack along axis {axis} of a rank-{x.ty.rank} array",
+        hint="modelled: a vector into its entries (`a, b = z`), and an array into its rows "
+        "or columns along one of its first two axes (`rho, m = U`)",
+    )
 
 
 @handler("slice")
@@ -668,10 +786,12 @@ def _lower_gather(ctx, eqn, args):
     collapsed = tuple(dnums.collapsed_slice_dims)
     smap = tuple(dnums.start_index_map)
     sizes = from_jax_shape(eqn.params["slice_sizes"])
-    if len(smap) != 1 or collapsed:
+    batched = getattr(dnums, "operand_batching_dims", ())
+    if len(smap) != 1 or batched or (collapsed and collapsed != smap):
         raise UnsupportedPrimitive(
             "gather (general indexing)",
-            hint="only constant-start single-axis slices (such as F[1:] or Fx[1:, :]) are modelled",
+            hint="modelled: constant-start single-axis slices (such as F[1:] or Fx[1:, :]) and "
+            "one row or column at a constant index (U[0], U[:, 1])",
         )
     held = _bound_value(ctx, idx)
     if isinstance(held, Prim) and held.op == "replicate" and isinstance(held.args[0], Lit):
@@ -684,6 +804,8 @@ def _lower_gather(ctx, eqn, args):
             hint="only constant-start slices are modelled",
         )
     axis = int(smap[0])
+    if collapsed:
+        return _take(ctx, eqn, x, axis, start_val, sizes)
     shape = x.ty.shape
     if start_val < 0:
         raise UnsupportedPrimitive("gather with negative start index")
@@ -706,6 +828,38 @@ def _lower_gather(ctx, eqn, args):
         },
         type_of(eqn.outvars[0].aval),
     )
+
+
+def _take(ctx, eqn, x: Expr, axis: int, k: int, sizes) -> Expr:
+    """``U[k]`` or ``U[:, k]`` at a constant ``k``: the gather that collapses the indexed axis.
+
+    A state stored with its variables on the leading axis, ``U = (rho, m, E)`` of shape
+    ``(3, n)``, selects a variable this way. JAX traces ``U[0]`` at a symbolic ``n`` as a gather
+    rather than as the ``slice`` and ``squeeze`` it uses at a fixed shape."""
+    _require_all_axes(eqn, [x], "indexing")
+    shape = x.ty.shape
+    whole = all(sizes[i] == shape[i] for i in range(len(shape)) if i != axis)
+    if sizes[axis] != 1 or not whole:
+        raise UnsupportedPrimitive(
+            "gather (general indexing)",
+            hint="only one whole row or column at a constant index (U[0], U[:, 1]) is modelled",
+        )
+    if k < 0:
+        raise UnsupportedPrimitive("gather with negative start index")
+    if x.ty.rank == 1:
+        return ctx.prim("get", (x,), index=k)
+    if axis > 1:
+        raise UnsupportedPrimitive(
+            f"indexing axis {axis} of a rank-{x.ty.rank} array",
+            hint="a constant index is modelled on the first two axes (U[k] and U[:, k])",
+        )
+    if not _index_in_range(k, shape[axis]):
+        raise UnsupportedPrimitive(
+            f"index {k} on an axis of size {shape[axis]}",
+            hint="the index must be below the axis' size for every size: give the axis a fixed "
+            "size (shapes={'U': (3, 'n')}), or one written as 'm + 1' when indexing at 0",
+        )
+    return ctx.prim("take", (x,), axis=axis, index=k)
 
 
 @handler("dynamic_slice")
@@ -779,6 +933,90 @@ def _lower_split(ctx, eqn, args):
         out.append(ctx.bind(piece))
         start = stop
     return out
+
+
+@handler("pad")
+def _lower_pad(ctx, eqn, args):
+    """``jnp.pad`` with a constant: ghost cells held at a value. One ``pad`` per padded axis,
+    the first two axes, each to the size JAX computed."""
+    x, value = args
+    config = [tuple(int(v) for v in c) for c in eqn.params["padding_config"]]
+    return _pad_axes(ctx, eqn, x, config, value)
+
+
+def _pad_axes(ctx, eqn, x: Expr, config, value: Expr | None) -> Expr:
+    _require_all_axes(eqn, [x], "pad")
+    out = from_jax_shape(eqn.outvars[0].aval.shape)
+    for axis, (lo, hi, interior) in enumerate(config):
+        if (lo, hi, interior) == (0, 0, 0):
+            continue
+        if interior or lo < 0 or hi < 0:
+            raise UnsupportedPrimitive(
+                "pad with interior or negative padding",
+                hint="only padding with non-negative widths before and after is modelled",
+            )
+        if axis > 1:
+            raise UnsupportedPrimitive(
+                f"pad along axis {axis}", hint="padding along the first two axes is modelled"
+            )
+        size = out[axis]
+        if dims_equal(dim_add(dim_add(lo, x.ty.shape[axis]), hi), size) not in ("same", "always"):
+            raise ShapeError(f"pad: {lo} + {x.ty.shape[axis]} + {hi} is not {size} -- a Noether bug")
+        if value is None:
+            x = ctx.bind(ctx.prim("pad", (x,), axis=axis, lo=lo, hi=hi, size=size, wrap=True))
+        else:
+            x = ctx.bind(ctx.prim("pad", (x, value), axis=axis, lo=lo, hi=hi, size=size))
+    return x
+
+
+@handler("noether_pad")
+def _lower_noether_pad(ctx, eqn, args):
+    """``noether.numpy.pad``: what ``jnp.pad`` does, kept atomic, so that ``mode="wrap"`` (the
+    ghost cells of a periodic grid) traces at a symbolic size, where JAX's own cannot."""
+    widths = eqn.params["pad_width"]
+    if eqn.params["mode"] == "wrap":
+        return _pad_axes(ctx, eqn, args[0], [(lo, hi, 0) for lo, hi in widths], None)
+    value = Lit(float(eqn.params["constant_values"]), Type(REAL, ()))
+    return _pad_axes(ctx, eqn, args[0], [(lo, hi, 0) for lo, hi in widths], value)
+
+
+@handler("iota")
+def _lower_iota(ctx, eqn, args):
+    """``jnp.arange(n)``: each entry its index along the leading axis. Integers are modelled
+    as reals, which ``+``, ``-``, ``*`` and comparisons keep exact."""
+    if int(eqn.params["dimension"]) != 0:
+        raise UnsupportedPrimitive(
+            f"iota along axis {eqn.params['dimension']}",
+            hint="an index along the leading axis (jnp.arange) is modelled",
+        )
+    shape = _erase_units(from_jax_shape(eqn.outvars[0].aval.shape))
+    if not shape:
+        return Lit(0.0, Type(REAL, ()))
+    return ctx.prim("iota", (), shape=shape)
+
+
+@handler("not")
+def _lower_not(ctx, eqn, args):
+    if dtype_of(eqn.invars[0].aval) != BOOL:
+        raise UnsupportedPrimitive(
+            "bitwise not of integers", hint="`~` of a boolean mask is modelled"
+        )
+    return ctx.prim("not", args)
+
+
+@handler("reduce_and", "reduce_or")
+def _lower_reduce_logical(ctx, eqn, args):
+    (x,) = args
+    where = _axis_map(eqn.invars[0].aval, x)
+    axes = sorted(where[a] for a in eqn.params["axes"] if where[a] is not None)
+    if not axes:
+        return x
+    if axes != list(range(x.ty.rank)):
+        raise UnsupportedPrimitive(
+            f"{eqn.primitive.name} over axes {tuple(axes)} of a rank-{x.ty.rank} array",
+            hint="jnp.all and jnp.any over the whole array are modelled",
+        )
+    return ctx.prim("all" if eqn.primitive.name == "reduce_and" else "any", args)
 
 
 # --------------------------------------------------------------------------
@@ -1161,12 +1399,41 @@ def _lower_eqns(ctx, jaxpr, env: dict, name: str, source: str | None):
                 continue
             declared = type_of(ov.aval)
             if val.ty.shape not in (declared.shape, _erase_units(declared.shape)):
-                raise ShapeError(
-                    f"{pname} in {name}: lowered shape {val.ty} disagrees with "
-                    f"jaxpr shape {declared} -- this is a Noether bug"
-                )
+                val = _resize(ctx, val, declared, pname, name)
             env[ov] = ctx.bind(val)
     return read
+
+
+def _resize(ctx, val: Expr, declared: Type, pname: str, name: str) -> Expr:
+    """A value whose lowered size is the jaxpr's written another way: ``1 + n`` built by a
+    concatenate or a pad where JAX wrote ``n + 1``. Cast to JAX's size, which Lean's ``omega``
+    shows equal, when the two agree at every natural number. When they agree only with every
+    size at least 1 (``1 + (n - 1)`` and ``n``), JAX's assumption is not one a theorem for every
+    ``n`` can make: refuse, and say how to declare the size so that it holds."""
+    want = declared.shape
+    have = val.ty.shape
+    if len(want) == len(have):
+        verdicts = [dims_equal(h, w) for h, w in zip(have, want)]
+        differ = [i for i, v in enumerate(verdicts) if v != "same"]
+        if differ and all(verdicts[i] == "always" for i in differ) and max(differ) <= 1:
+            for i in differ:
+                val = ctx.bind(ctx.prim("cast", (val,), axis=i, size=want[i]))
+            return val
+        jax_only = [i for i in differ if verdicts[i] == "jax"]
+        if jax_only and all(verdicts[i] in ("always", "jax") for i in differ):
+            i = jax_only[0]
+            names = sorted(dim_vars(want[i]) | dim_vars(have[i]))
+            raise UnsupportedShape(
+                f"{pname} in {name} builds a size {dim_to_lean(have[i])} that equals JAX's "
+                f"{dim_to_lean(want[i])} only when {' and '.join(n + ' ≥ 1' for n in names)}. "
+                "JAX assumes every symbolic size is at least 1; a theorem for every size cannot. "
+                f"Declare the size as '{names[0]} + 1' instead of '{names[0]}' (for example "
+                f"shapes={{'u': '{names[0]} + 1'}}), so that u[:1] and u[0] exist at every size"
+            )
+    raise ShapeError(
+        f"{pname} in {name}: lowered shape {val.ty} disagrees with "
+        f"jaxpr shape {declared} -- this is a Noether bug"
+    )
 
 
 def lower_closed_jaxpr(

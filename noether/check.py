@@ -103,6 +103,10 @@ class Checker:
     _callees: dict[str, _Callee] = field(default_factory=dict)
     _theorems: dict[str, list[LeanTheorem]] = field(default_factory=dict)
     _built_specs: set[str] = field(default_factory=set)
+    #: The Lean module each kernel was given, by kernel name and source file; and which
+    #: source file each module was given to in this run.
+    _modules: dict[tuple[str, str], str] = field(default_factory=dict)
+    _claimed: dict[str, Path] = field(default_factory=dict)
 
     @classmethod
     def create(
@@ -217,7 +221,7 @@ class Checker:
         )
         if func is None:
             return
-        module = module_name(kernel.name)
+        module = self._module(kernel)
         theorems = {t.name: t for t in self._theorems.get(kernel.name, [])}
         bodies = self.project.read_proof_bodies(module)
         proved: list[tuple[LeanTheorem, str]] = []
@@ -270,24 +274,73 @@ class Checker:
             lines.append(f"`{name}` is used through its proved theorems ({props}).")
         return " ".join(lines)
 
-    def _module_clash(self, kernel: KernelSpec, module: str) -> str | None:
-        """The Lean module is named after the function alone, so two kernels with one name in
-        different files share a module: each run would overwrite the other's theorems and append
-        stubs to the other's hand proofs. The generated file records its source; refuse when
-        that source is another file."""
-        path = self.project.generated_file(module)
-        if kernel.source is None or not path.exists():
+    def _module(self, kernel: KernelSpec) -> str:
+        """The Lean module holding a kernel's theorems: named after the function, or, when a
+        kernel of the same name in another file already has that module, after the function and
+        its file (`radiation/limiters.py`'s `double` is `RadiationLimitersDouble`). Private
+        helpers with common names (`flux`, `step`, `_minmod`) repeat across the files of a
+        solver; renaming them to suit the prover would be backwards.
+
+        A module already holding this file's kernel keeps it, so a name does not change between
+        runs, or when the other kernel is deleted."""
+        mine = self._source_file(kernel)
+        key = (kernel.name, str(mine))
+        if key in self._modules:
+            return self._modules[key]
+        plain = module_name(kernel.name)
+        chosen = plain
+        if mine is not None:
+            qualified = self._qualified_module(kernel.name, mine)
+            if self._owners(qualified) == {mine}:
+                chosen = qualified
+            elif self._owners(plain) - {mine} and not self._owners(qualified) - {mine}:
+                chosen = qualified
+            self._claimed.setdefault(chosen, mine)
+        self._modules[key] = chosen
+        return chosen
+
+    def _source_file(self, kernel: KernelSpec) -> Path | None:
+        if kernel.source is None or kernel.source.startswith("<"):
             return None
-        mine = Path(kernel.source.rsplit(":", 1)[0]).resolve()
-        theirs = set()
-        for m in _SOURCE_LINE.findall(path.read_text()):
-            p = Path(m.rsplit(":", 1)[0] if _has_line(m) else m)
-            theirs.add(p if p.is_absolute() else self.source_root / p)
-        # An absolute recorded path from another checkout names a file that is not there:
-        # only a recorded file that exists here, and is not this one, is a clash.
-        others = sorted(str(t) for t in theirs if t.exists() and t.resolve() != mine)
+        return Path(kernel.source.rsplit(":", 1)[0] if _has_line(kernel.source) else kernel.source).resolve()
+
+    def _qualified_module(self, name: str, source: Path) -> str:
+        """The module name of kernel `name` in file `source`: its path relative to the
+        repository (or the file and its directory, outside it), then the function's name."""
+        try:
+            parts = source.with_suffix("").relative_to(self.source_root.resolve()).parts
+        except ValueError:
+            parts = source.with_suffix("").parts[-2:]
+        return module_name("_".join([*parts, name]))
+
+    def _owners(self, module: str) -> set[Path]:
+        """The source files whose kernels a module holds: the ones its generated file records
+        that exist in this checkout, and the one it was given to in this run."""
+        out: set[Path] = set()
+        if module in self._claimed:
+            out.add(self._claimed[module])
+        path = self.project.generated_file(module)
+        if path.exists():
+            for m in _SOURCE_LINE.findall(path.read_text()):
+                p = Path(m.rsplit(":", 1)[0] if _has_line(m) else m)
+                p = p if p.is_absolute() else self.source_root / p
+                # An absolute recorded path from another checkout names a file that is not
+                # there: only a recorded file that exists here is an owner.
+                if p.exists():
+                    out.add(p.resolve())
+        return out
+
+    def _module_clash(self, kernel: KernelSpec, module: str) -> str | None:
+        """Two kernels with one name in different files would share a module, each run
+        overwriting the other's theorems and appending stubs to the other's hand proofs. Each
+        gets its own module (`_module`); this is the case where that failed too."""
+        mine = self._source_file(kernel)
+        if mine is None:
+            return None
+        others = sorted(str(p) for p in self._owners(module) - {mine})
         if not others:
             return None
+        path = self.project.generated_file(module)
         return (
             f"the Lean module {module} already holds theorems for a kernel named "
             f"{kernel.name!r} in {others[0]}; checking this one would overwrite them and "
@@ -298,7 +351,7 @@ class Checker:
     def _check_kernel(
         self, kernel: KernelSpec, *, emit_only: bool, built: object = None
     ) -> list[Result]:
-        module = module_name(kernel.name)
+        module = self._module(kernel)
         try:
             obligations = kernel.build_obligations() if built is None else built
             if isinstance(obligations, NoetherError):
@@ -312,6 +365,7 @@ class Checker:
                     status=Status.ERROR,
                     detail=str(exc),
                     source=kernel.source,
+                    **_declared_scope(kernel),
                 )
                 for p in kernel.properties
             ]
@@ -326,6 +380,7 @@ class Checker:
                     status=Status.ERROR,
                     detail=clash,
                     source=kernel.source,
+                    **_declared_scope(kernel),
                 )
                 for p in kernel.properties
             ]
@@ -598,6 +653,24 @@ class Checker:
             witnessed=found.found,
             witness_detail=found.detail,
         )
+
+
+def _declared_scope(kernel: KernelSpec) -> dict:
+    """The scope a kernel's theorems would have, read off its declared shapes: what a result
+    reports for a kernel that was refused before any theorem was built. A kernel declared at
+    `(2, "n")` is not one at fixed shapes because it failed to lower."""
+    from .typing import flatten_specs
+
+    names: list[str] = []
+    try:
+        specs = flatten_specs(kernel.specs)
+    except Exception:  # noqa: BLE001 - only a label; a spec that does not flatten has none
+        return {}
+    for spec in specs.values():
+        for n in spec.symbolic_names:
+            if n not in names:
+                names.append(n)
+    return {"symbolic": bool(names), "dim_vars": tuple(sorted(names))}
 
 
 def _has_line(source: str) -> bool:
