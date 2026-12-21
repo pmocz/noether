@@ -723,6 +723,55 @@ macro "noether_remap" : tactic =>
         all_goals first | rfl | ring1 | (simp; done) | (simp; ring1))
      done))
 
+open Lean Elab Tactic Meta in
+/-- Pull every positive real scale factor out of `abs`, `sign`, `min`, `max` and comparisons, in
+the goal and every hypothesis. A factor is any real local `s` with a hypothesis `s > 0` or `0 < s`:
+the `_lambda` of `Homogeneous(scale="positive")`, or the factors of a unit-scaling symmetry passed
+to a `Custom` property as extra arguments assumed positive (`a`, `b`, `c` for density, velocity
+and length). `noether_scale` does this for `_lambda` alone. -/
+elab "noether_unscale" : tactic => withMainContext do
+  let mut args : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    unless (← isProp ty) do continue
+    let some (s, z) := (match ty.getAppFnArgs with
+        | (``GT.gt, #[t, _, s, z]) => if t.isConstOf ``Real then some (s, z) else none
+        | (``LT.lt, #[t, _, z, s]) => if t.isConstOf ``Real then some (s, z) else none
+        | _ => none) | continue
+    unless s.isFVar do continue
+    unless (← isDefEq z (← mkAppOptM ``OfNat.ofNat #[mkConst ``Real, mkRawNatLit 0, none])) do
+      continue
+    let h ← Term.exprToSyntax d.toExpr
+    args := args ++ #[← `(Lean.Parser.Tactic.simpLemma| abs_of_pos $h),
+      ← `(Lean.Parser.Tactic.simpLemma| Real.sign_of_pos $h),
+      ← `(Lean.Parser.Tactic.simpLemma| Noether.sign_mul_of_pos $h),
+      ← `(Lean.Parser.Tactic.simpLemma| ← mul_max_of_nonneg _ _ (le_of_lt $h)),
+      ← `(Lean.Parser.Tactic.simpLemma| ← mul_min_of_nonneg _ _ (le_of_lt $h)),
+      ← `(Lean.Parser.Tactic.simpLemma| mul_lt_mul_iff_of_pos_left $h),
+      ← `(Lean.Parser.Tactic.simpLemma| mul_le_mul_iff_of_pos_left $h),
+      ← `(Lean.Parser.Tactic.simpLemma| mul_pos_iff_of_pos_left $h)]
+  if args.isEmpty then throwError "noether_unscale: no positive scale factor in context"
+  evalTactic (← `(tactic| simp only [abs_mul, gt_iff_lt, ge_iff_le, $args,*] at *))
+
+/-- A kernel covariant under positive scale factors, one index at a time: the factors pulled out
+of `abs`, `min`, `max` and comparisons by `noether_unscale`, then each branch by algebra, or by
+clearing denominators the division side conditions say are nonzero (`x / (y + ε(|x| + |y|))`
+with `x, y` scaled by `λ > 0`, or a time step `Δx / (|v| + c)` with `Δx` and `v, c` scaled apart). -/
+macro "noether_scaled" : tactic =>
+  `(tactic|
+    (intros
+     try funext i
+     try simp only [noether_simp, Tensor.select_apply, Tensor.cmp₂, Tensor.mul_apply,
+       Tensor.add_apply, Tensor.sub_apply, Tensor.div_apply, Tensor.neg_apply, Tensor.map_apply,
+       Tensor.map₂_apply, Tensor.replicate_apply, Tensor.smul_apply, decide_eq_true_eq] at *
+     all_goals noether_specialize
+     all_goals try noether_unscale
+     all_goals ((try split_ifs) <;> first
+       | rfl | ring1 | (exfalso; linarith) | (nlinarith; done)
+       | (field_simp; done) | (field_simp; ring1))
+     done))
+
 /-- Tier-1 proof automation for generated obligations. -/
 syntax "noether_auto" : tactic
 
@@ -779,6 +828,8 @@ macro_rules
        | (noether_pointwise_branch; done)
        -- a piecewise kernel scaled by `λ` of either sign: a limiter's homogeneity
        | (noether_homogeneous; done)
+       -- covariant under positive scale factors: unit scaling, a relative epsilon
+       | (noether_scaled; done)
        -- pointwise rational identities: an update divided back into primitives
        | (noether_pointwise_field; done)
        -- softmax-weighted sums: running maxima cancel as factors
