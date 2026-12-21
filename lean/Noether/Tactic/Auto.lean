@@ -828,8 +828,6 @@ macro_rules
        | (noether_pointwise_branch; done)
        -- a piecewise kernel scaled by `λ` of either sign: a limiter's homogeneity
        | (noether_homogeneous; done)
-       -- covariant under positive scale factors: unit scaling, a relative epsilon
-       | (noether_scaled; done)
        -- pointwise rational identities: an update divided back into primitives
        | (noether_pointwise_field; done)
        -- softmax-weighted sums: running maxima cancel as factors
@@ -848,6 +846,8 @@ macro_rules
        | (noether_energy; done)
        -- a conjunction, one part at a time
        | (refine ⟨?_, ?_⟩ <;> noether_auto)
+       -- covariant under positive scale factors: unit scaling, a relative epsilon
+       | (noether_scaled; done)
        -- Last, so that a failure reads as one: Lean reports the error of the last alternative
        -- of a `first`, and the conjunction split's on a goal that is no conjunction is
        -- "Invalid `⟨...⟩` notation", which says nothing about the goal.
