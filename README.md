@@ -582,7 +582,8 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     forward error bounds),
                     equinox/ (equinox.Module models as arguments), leanncd/ (adjoints, checkpoints,
                     rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
-                    with an unconverged solver, and a certified neural flux limiter)
+                    with an unconverged solver, and a certified neural flux limiter),
+                    turbulence/ (a neural subgrid closure that is stable for all weights)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the
