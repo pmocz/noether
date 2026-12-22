@@ -1192,7 +1192,8 @@ def _lower_call(ctx, eqn, args):
     sub = lower_closed_jaxpr(
         inner, base, param_names=_arg_names(inner), param_types=[a.ty for a in args]
     )
-    unique = _unique_def_name(base, sub)
+    # A proved kernel's definition comes from its own module, by name; a helper's from this one.
+    unique = _unique_def_name(base, sub, by_body=kernel is None)
     if unique != base:
         sub = dataclasses.replace(sub, name=unique)
     if kernel is not None:
@@ -1206,17 +1207,50 @@ def _lower_call(ctx, eqn, args):
     return [Proj(v, i, erased_type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
 
 
-#: name -> {signature: name used}. One Python helper called at two shapes (`jnp.var` of an
-#: `n`-vector and of an `n + m`-vector) lowers to two definitions; they must not share a name.
+#: name -> {signature, or signature and body: name used}. One Python helper called at two shapes
+#: (`jnp.var` of an `n`-vector and of an `n + m`-vector) lowers to two definitions; they must not
+#: share a name.
 _DEF_NAMES: dict[str, dict[str, str]] = {}
+#: name used -> the body emitted under it (for a proved kernel, the body its own module holds).
+#: Every name handed out is here, whatever Python name it came from. A helper called
+#: at one shape with two bodies (a jitted helper with a static argument, `scale(x, k=2.0)` and
+#: `scale(x, k=3.0)`; `jnp.where` with a mask broadcast along the rows and along the columns of a
+#: square state) must not share a name, and neither may a suffixed name and another helper that is
+#: called that in Python (`scale_2`): a module emits one definition per name, so the second use of
+#: a name would mean the first.
+_DEF_BODIES: dict[str, str] = {}
 
 
-def _unique_def_name(base: str, func: Func) -> str:
+def _fresh_def_name(base: str) -> str:
+    if base not in _DEF_BODIES:
+        return base
+    n = 2
+    while f"{base}_{n}" in _DEF_BODIES:
+        n += 1
+    return f"{base}_{n}"
+
+
+def _unique_def_name(base: str, func: Func, by_body: bool = True) -> str:
     sig = " ".join(str(p.ty) for p in func.params) + " -> " + str(func.result.ty)
     seen = _DEF_NAMES.setdefault(base, {})
-    if sig not in seen:
-        seen[sig] = base if not seen else f"{base}_{len(seen) + 1}"
-    return seen[sig]
+    from ..lean.emit import emit_def  # the body as Lean reads it; imported here, emit imports ir
+
+    try:
+        body = emit_def(dataclasses.replace(func, name="_"))
+    except Exception:  # noqa: BLE001 - a body Lean cannot take fails later, with its own message
+        body = repr((func.body, func.result))
+    key = sig + "\n" + body
+    if not by_body:
+        # A proved kernel keeps one name per signature: its module defines it under that name.
+        if sig not in seen:
+            seen[sig] = seen.get(key) or _fresh_def_name(base)
+            _DEF_BODIES.setdefault(seen[sig], body)
+        seen.setdefault(key, seen[sig])
+        return seen[sig]
+    if key not in seen:
+        seen[key] = _fresh_def_name(base)
+        _DEF_BODIES[seen[key]] = body
+    return seen[key]
 
 
 def _arg_names(closed) -> Sequence[str] | None:
