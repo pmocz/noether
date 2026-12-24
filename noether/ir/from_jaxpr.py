@@ -1318,12 +1318,12 @@ def _lower_hi_primitive(ctx, eqn, args):
     if prim is not None and type(prim).__name__ == "CustomRoot":
         import jax
 
-        f_consts, x0, solve_consts, _tangent_consts = jax.tree_util.tree_unflatten(
+        solve_consts, x0, _f_consts, _tangent_consts = jax.tree_util.tree_unflatten(
             prim.in_tree, args
         )
-        params = tuple(jax.tree_util.tree_leaves(f_consts))
+        params = tuple(jax.tree_util.tree_leaves(solve_consts))
         init = tuple(jax.tree_util.tree_leaves(x0))
-        solve_args = tuple(jax.tree_util.tree_leaves(solve_consts)) + init
+        solve_args = params + init
         n_out = len(eqn.outvars)
         ty = (
             erased_type_of(eqn.outvars[0].aval)
