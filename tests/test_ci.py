@@ -7,13 +7,14 @@ one in a temporary directory, so nothing here touches the committed modules.
 """
 
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
 import noether as nth
 from noether.check import Checker
 from noether.lean.cache import ProofCache
-from noether.lean.driver import CheckResult, Diagnostic
+from noether.lean.driver import CheckResult, Diagnostic, LeanDriver
 from noether.lean.project import LeanProject
 from noether.report import (
     Status,
@@ -76,6 +77,16 @@ def _kernel(fn, **kw):
 
 def leaky(u, c):
     return u - c * u
+
+
+# --------------------------------------------------------------------------- sorry
+
+
+def test_a_sorry_does_not_pass(tmp_path: Path, monkeypatch):
+    out = '{"severity": "warning", "kind": "hasSorry", "data": "declaration uses `sorry`"}'
+    driver = LeanDriver(_project(tmp_path))
+    monkeypatch.setattr(driver, "_run", lambda args, **kw: CompletedProcess(args, 0, out, ""))
+    assert not driver.check_file(driver.project.root / "Noether.lean").ok
 
 
 # --------------------------------------------------------------------------- the cache key
