@@ -1,10 +1,11 @@
-"""Render the video for `santa.py`: python examples/santa/_render.py [out.mp4]
+"""Render the video and GIF for `santa.py`: python examples/santa/_render.py [out.mp4]
 
 Every present goes where the proved kernel's step, `give`, puts it. The band is one present (the
 biggest) tall and starts at the least happy child: `fair` says no stack ever leaves it. The code
 shown is simplified; the real kernel and properties are in santa.py.
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -24,7 +25,9 @@ NIGHT, SNOW, GOLD, GREEN = "#0b1a33", "#f4f7fb", "#ffd166", "#7bd88f"
 WRAP = [("#d64045", "#ffd166"), ("#2a9d5c", "#f4f7fb"), ("#3d7bd9", "#ffd166"),
         ("#8e5bd0", "#f4f7fb"), ("#e07a3f", "#f4f7fb")]
 CODE, PANEL, BLUE, GREY = "#e6edf7", "#142a4f", "#8ab4ff", "#93a4c0"
-KIDS, FPS, DROP, HOLD, END = 6, 30, 9, 3, 150
+KIDS, FPS, DROP, HOLD, END = 6, 25, 4, 1, 45
+# When the results come in: the proof covers every run, so it need not wait for this one.
+FIRST, GAP = 25, 10
 
 SOURCE = [
     [("@noether.prove", BLUE), ("(", CODE)],
@@ -123,6 +126,9 @@ def main(out):
 
     def draw(k, falling, frame):
         """The scene once `k` presents have landed, with the next one a fraction of the way down."""
+        n, wait = divmod(frame - FIRST, GAP)
+        if wait == 0 and 0 <= n < len(OUTPUT) - 1:
+            output(n + 1, OUTPUT[n + 1])
         joy = history[k]
         ax.clear()
         ax.set(xlim=(-0.6, KIDS - 0.4), ylim=(-2.8, top))
@@ -158,14 +164,14 @@ def main(out):
                 draw(k + landed, None if landed else (f + 1) / DROP, frame)
                 writer.grab_frame(facecolor=NIGHT)
                 frame += 1
-        # the results, one by one
-        for f in range(END):
-            if f % 12 == 0 and f // 12 + 1 < len(OUTPUT):
-                output(f // 12 + 1, OUTPUT[f // 12 + 1])
+        for _ in range(END):
             draw(len(gifts), None, frame)
             writer.grab_frame(facecolor=NIGHT)
             frame += 1
         fig.savefig(Path(out).with_suffix(".png"), facecolor=NIGHT)
+    palette = "split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];[b][p]paletteuse=dither=none"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", out, "-vf", palette,
+                    str(Path(out).with_suffix(".gif"))], check=True)
     print(f"{out}: {frame / FPS:.1f} s; final joy {history[-1]}, best possible <= {best:.2f}")
 
 
