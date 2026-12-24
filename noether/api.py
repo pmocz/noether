@@ -88,6 +88,12 @@ def registry() -> list[KernelSpec]:
 
 def clear_registry() -> None:
     _REGISTRY.clear()
+    # Helper names are handed out per body (see `from_jaxpr._unique_def_name`); kernels defined
+    # again after a clear start from fresh names, as in a new process.
+    from .ir.from_jaxpr import _DEF_BODIES, _DEF_NAMES
+
+    _DEF_NAMES.clear()
+    _DEF_BODIES.clear()
 
 
 def prove(
