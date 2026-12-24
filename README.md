@@ -479,6 +479,11 @@ not available to its callers: prove it on the helper first.
 `examples/finite_volume/compose.py` shows both cases, including a 1000-step loop
 over a proved step.
 
+`examples/santa/santa.py` proves an approximation algorithm the same way. The Santa Claus
+Problem, handing out presents so the least happy child is as happy as possible, is NP-hard; a
+`lax.scan` that gives each present to the least happy child so far ends within one present of
+the optimum, for every number of children and presents, when all children value a present alike.
+
 This applies to calls through the name `@prove` (or `prove(fn, ...)`) returns,
 made at the shapes the helper declares. A helper with a partial operation
 (division, square root, `log`) is still unfolded into its callers, because its
@@ -569,6 +574,7 @@ lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
 examples/           finite volume (1D, a periodic 2D grid with constrained transport, and a
                     moving contact that keeps velocity and pressure exactly),
                     time loop, heat smoother, negative controls,
+                    santa/ (a fairness guarantee for the Santa Claus Problem),
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
