@@ -156,6 +156,13 @@ def _emit_compare(p: Compare) -> str:
         return f"{lhs} {p.op} {rhs}"
     if p.op in ("=", "≠"):
         ty = lty or rty
+        # A scalar side of `=` against a tensor (`eq(s * f(s), 1.0)`) is that number at every index:
+        # Lean has no coercion from ℝ to a tensor, and `((1 : ℝ) : Tensor [n])` would elaborate to
+        # `sorry`. Not for `≠`: replicated, `ne(t, 0.0)` would say "t is not identically 0", where
+        # `gt(t, 0.0)` and the other orders hold at every index; which one `ne` means is open.
+        if p.op == "=":
+            lhs = lhs if lty else f"(Tensor.replicate {lhs})"
+            rhs = rhs if rty else f"(Tensor.replicate {rhs})"
         return f"({lhs} : {ty}) {p.op} ({rhs} : {ty})"
     text = lhs + rhs
     i = "i"
