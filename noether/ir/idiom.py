@@ -131,10 +131,6 @@ def int_or_none(x) -> int | None:
         return None
 
 
-def describe(kind: str, where: str | None = None) -> str:
+def describe(kind: str) -> str:
     """One line for the report, so recovery is never invisible."""
-    at = f" at {where}" if where else ""
-    return (
-        f"lifted {kind}{at} back to a single operation "
-        "(`noether.numpy` keeps it atomic and skips this step)"
-    )
+    return f"{kind} rebuilt as a single operation from JAX's lowering of it"

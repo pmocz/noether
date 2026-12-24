@@ -1154,7 +1154,7 @@ def _lower_call(ctx, eqn, args):
     rolled = match_roll(eqn, inner)
     params = rolled and _roll_params(rolled.shift, rolled.axis, args[0].ty.rank)
     if params is not None:
-        ctx.note_idiom(idiom.describe("jnp.roll", ctx.source))
+        ctx.note_idiom(idiom.describe("jnp.roll"))
         return ctx.prim("roll", args, **params)
 
     # `jnp.flip` is a jitted `_flip` around one `rev`: a definition of its own would only

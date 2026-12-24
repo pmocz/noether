@@ -194,8 +194,9 @@ AST: the comparisons `eq/ne/le/lt/ge/gt`, the connectives `and_/or_/not_/implies
 `forall_idx`, and `has_deriv` for a derivative. Users write ordinary JAX for the math and use
 the small DSL only for the logic. There is no existential quantifier.
 
-A `@nth.theorem` decorator exists, but it only attaches a `Custom` to the function it
-decorates. Nothing registers or checks it, so `Custom` inside `prove` is the working form.
+`@nth.theorem(fv_step, "flux_bounded")` on the same function is the decorator form. It adds the
+claim to a kernel already under `prove`, with that kernel's shapes and assumptions, or registers
+the kernel itself when given `shapes=`.
 
 `numpy=True` accepts a kernel written with NumPy (`noether/numpy_code.py`), and a parameter may
 be any JAX PyTree, `equinox.Module` included. `noether.unrolled` replays fixed-shape array code
@@ -380,7 +381,7 @@ tests the recovered IR against JAX. A wrong match would change the program's mea
 that does not match exactly is left alone. This is what lets Noether check existing code without
 editing it, and most examples rely on it.
 
-Each recovery is recorded in `Func.idioms`. The report does not print these notes yet.
+Each recovery is recorded in `Func.idioms`, and the report prints it as a note under the kernel.
 
 ### 6.2 `noether.numpy`: structure-preserving shims (optional)
 
@@ -690,7 +691,7 @@ Not done:
 - overflow, NaN, fused multiply-add and reductions in the float model
 - a documented public API for user-defined primitives; `noether.ir.registry.register` exists, but
   a new JAX primitive also needs a lowering handler and a Lean definition
-- registration for `@theorem`, idiom notes in the report, and `noether validate` in CI
+- `noether validate` in CI
 
 ---
 

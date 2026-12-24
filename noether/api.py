@@ -220,24 +220,51 @@ def prove(
 
 
 def theorem(
+    kernel: Callable,
     name: str | None = None,
     *,
+    shapes: Mapping[str, Any] | None = None,
     extra_args: Mapping[str, ArraySpec] | None = None,
 ) -> Callable:
-    """Declare an explicit obligation about a kernel.
+    """Claim an explicit theorem about ``kernel``, checked with its other properties.
 
     The decorated function receives the kernel plus every declared argument and
     returns a proposition (optionally ``(hypotheses, conclusion)``)::
 
-        @nth.theorem("flux_bounded")
+        @nth.theorem(fv_step, "flux_bounded")
         def _(fv_step, u, lam):
             out = fv_step(u, lam)
             return nth.forall_idx(out, lambda i: nth.le(nth.at(out, i), jnp.max(u)))
+
+    On a kernel already under ``@prove`` the theorem joins that kernel's properties, and takes
+    its shapes and assumptions. Any other function is registered here, with ``shapes`` or its
+    ``Real[...]`` annotations, as :func:`prove` would. ``name`` defaults to the decorated
+    function's own. It is short for ``Custom`` inside :func:`prove`.
     """
+    if not callable(kernel):
+        raise SpecError(
+            "theorem() takes the kernel it is about first: "
+            f"@theorem(kernel, name), not @theorem({kernel!r})"
+        )
 
     def deco(build: Callable) -> Callable:
-        prop = Custom(build=build, name=name or build.__name__, extra_args=extra_args)
-        build.__noether_property__ = prop  # type: ignore[attr-defined]
+        title = name or build.__name__
+        if not title.strip("_"):
+            raise SpecError('theorem() needs a name: @theorem(kernel, "flux_bounded")')
+        prop = Custom(build=build, name=title, extra_args=extra_args)
+        spec: KernelSpec | None = getattr(kernel, "__noether__", None)
+        if spec is None:
+            prove(kernel, prop, shapes=shapes)
+            return build
+        if shapes is not None:
+            raise SpecError(
+                f"theorem {title!r}: {spec.name} already has its shapes; drop shapes="
+            )
+        if any(isinstance(p, Custom) and p.name == title for p in spec.properties):
+            raise SpecError(f"{spec.name} already has a theorem named {title!r}")
+        # `prove` gives every property of a kernel the same assumptions.
+        prop.assume = spec.properties[0].assume
+        spec.properties = (*spec.properties, prop)
         return build
 
     return deco

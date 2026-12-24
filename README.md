@@ -324,7 +324,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `AdjointCorrect(wrt=x, against=g)` | `⟨J v, w⟩ = ⟨v, Jᵀ w⟩` — the kernel's reverse-mode rule, a hand-written `custom_vjp` included, is the adjoint of `g`'s forward derivative |
 | `RematEquivalent(to=g, wrt=x)` | `f = g`, and their pullbacks agree — a `jax.checkpoint` kernel computes what the plain one does, gradients included |
 | `Equivalent(to=g)` | `f(x) = g(x)` — a fused or rewritten kernel is its reference, so the reference's theorems carry over |
-| `Custom(build=...)` | anything the above cannot say |
+| `Custom(build=...)`, or `@noether.theorem(kernel, name)` | anything the above cannot say |
 | `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant`, including a mirror of several fields |
 | `ErrorBound()` | every entry of the float result is within a computed radius of the exact result, for every format and input |
 
