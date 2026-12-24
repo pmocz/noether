@@ -373,11 +373,11 @@ def scan_parts(e: Scan) -> ScanParts:
     # `Noether.scan` takes its inputs as `Fin L → X`: step k reads row k of each `xs`, a real
     # when the `xs` is a vector. Several `xs` travel together as a nested pair.
     rows = []
-    for x in e.xs:
-        if x.ty.rank == 0:
+    for a in e.xs:
+        if a.ty.rank == 0:
             raise UnsupportedPrimitive("scan over a rank-0 xs")
-        getter = "Tensor.elem" if x.ty.rank == 1 else "Tensor.row"
-        rows.append(f"{getter} {emit_expr(x)}")
+        getter = "Tensor.elem" if a.ty.rank == 1 else "Tensor.row"
+        rows.append(f"{getter} {emit_expr(a)}")
     n = len(rows)
     xs = (
         f"(fun {k} => {rows[0]} {k})"
