@@ -127,3 +127,16 @@ def test_a_loop_state_does_not_capture_a_parameter_of_the_same_name(tmp_path: Pa
     _checker(tmp_path, StubLean()).check([loop.__noether__])
     text = (tmp_path / "lean" / "Noether" / "Generated" / "Loop.lean").read_text()
     assert "(fun c' => loop_body c c')" in text
+
+
+def test_a_loop_over_inputs_reads_one_row_per_step(tmp_path: Path):
+    nth.clear_registry()
+
+    @nth.prove(nth.Conserves(nth.sum, of="u"), shapes={"u": "n", "xs": ("t", "n")})
+    def loop(u, xs):
+        out, _ = jax.lax.scan(lambda v, x: (v + x - jnp.roll(x, 1), None), u, xs)
+        return out
+
+    _checker(tmp_path, StubLean()).check([loop.__noether__])
+    text = (tmp_path / "lean" / "Noether" / "Generated" / "Loop.lean").read_text()
+    assert "(fun c x => loop_body c x) u t (fun k => Tensor.row xs k)" in text
