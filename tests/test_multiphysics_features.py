@@ -10,7 +10,8 @@ from jax import lax
 
 import noether
 from noether import Conserves, Custom, Real
-from noether.ir import Root, While
+from noether.ir import Root, While, free_vars
+from noether.ir.inline import inline
 from noether.lean.emit import emit_def, emit_defs
 from noether.lean.theorem import build_theorem
 from noether.tracing import trace
@@ -143,4 +144,14 @@ def test_custom_root_lowering_emission_and_validate():
     assert "Noether.customRoot" in lean
 
     report = validate(implicit_step, specs, sizes=(2, 5), trials=4)
+    assert report.ok, report.detail
+
+
+def test_custom_root_solver_reads_more_than_the_residual():
+    def relaxed(u, c, w):
+        return lax.custom_root(lambda x: x - c, u, lambda f, x0: x0 - w * f(x0), lambda g, y: y)
+
+    specs = {"u": Real["n"], "c": Real["n"], "w": Real[()]}
+    assert "w" in free_vars(inline(trace(relaxed, specs)))
+    report = validate(relaxed, specs, sizes=(2, 5), trials=4)
     assert report.ok, report.detail
