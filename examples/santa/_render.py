@@ -1,8 +1,8 @@
 """Render the video for `santa.py`: python examples/santa/_render.py [out.mp4]
 
 Every present goes where the proved kernel's step, `give`, puts it. The band is one present (the
-biggest) tall and starts at the least happy child: `fair` says no stack ever leaves it. The Lean
-statements are simplified; the real ones are in lean/Noether/Generated/Santa.lean.
+biggest) tall and starts at the least happy child: `fair` says no stack ever leaves it. The code
+shown is simplified; the real kernel and properties are in santa.py.
 """
 
 import sys
@@ -26,21 +26,21 @@ WRAP = [("#d64045", "#ffd166"), ("#2a9d5c", "#f4f7fb"), ("#3d7bd9", "#ffd166"),
 CODE, PANEL, BLUE, GREY = "#e6edf7", "#142a4f", "#8ab4ff", "#93a4c0"
 KIDS, FPS, DROP, HOLD, END = 6, 30, 9, 3, 150
 
-LEAN = [
-    [("theorem ", BLUE), ("no_gifts_lost", GOLD), (" :", CODE)],
-    [("  sum joy = sum gifts", CODE)],
-    [],
-    [("theorem ", BLUE), ("fair", GOLD), (" :", CODE)],
-    [("  max joy - min joy \u2264 max gifts", CODE)],
-    [],
-    [("theorem ", BLUE), ("near_optimal", GOLD), (" :", CODE)],
-    [("  best - min joy \u2264 max gifts", CODE)],
+SOURCE = [
+    [("@noether.prove", BLUE), ("(", CODE)],
+    [("    NoGiftsLost", GOLD), ("(),", CODE)],
+    [("    Fair", GOLD), ("(),", CODE)],
+    [("    NearOptimal", GOLD), ("(),", CODE)],
+    [(")", CODE)],
+    [("def ", BLUE), ("santa", GOLD), ("(gifts, children):", CODE)],
+    [("    for ", BLUE), ("gift ", CODE), ("in ", BLUE), ("gifts:", CODE)],
+    [("        give(gift, to=least_happy(children))", CODE)],
 ]
 OUTPUT = [
     [("$ ", GREY), ("noether check santa.py", CODE)],
     [("\u2713 ", GREEN), ("no gifts lost", CODE)],
-    [("\u2713 ", GREEN), ("fair to within one gift", CODE)],
-    [("\u2713 ", GREEN), ("within one gift of optimal", CODE)],
+    [("\u2713 ", GREEN), ("fair: kids within one gift of each other", CODE)],
+    [("\u2713 ", GREEN), ("near-optimal: within one gift of the best", CODE)],
     [("  for any number of kids and gifts", GREY)],
 ]
 
@@ -66,21 +66,20 @@ def present(ax, x, y, h, style):
 
 def child(ax, x, mood):
     """A face at the foot of a stack; `mood` runs from -1 (least happy) to 1."""
-    ax.add_patch(Ellipse((x, -1.75), 0.5, 1.75, facecolor="#ffdcb5", zorder=3))
-    for dx in (-0.09, 0.09):
+    ax.add_patch(Ellipse((x, -1.75), 0.62, 1.75, facecolor="#ffdcb5", zorder=3))
+    for dx in (-0.11, 0.11):
         ax.add_patch(Ellipse((x + dx, -1.6), 0.05, 0.18, facecolor="#3b2a20", zorder=5))
     t = np.linspace(-1, 1, 20)
-    ax.plot(x + 0.11 * t, -2.12 + 0.24 * mood * (t**2 - 0.5), color="#3b2a20", lw=2.4, zorder=5)
-    ax.add_patch(Polygon([(x - 0.23, -1.2), (x + 0.23, -1.2), (x + 0.2, -0.35)],
+    ax.plot(x + 0.135 * t, -2.12 + 0.24 * mood * (t**2 - 0.5), color="#3b2a20", lw=2.4, zorder=5)
+    ax.add_patch(Polygon([(x - 0.28, -1.2), (x + 0.28, -1.2), (x + 0.24, -0.35)],
                          facecolor="#d64045", zorder=5))
-    ax.add_patch(FancyBboxPatch((x - 0.24, -1.33), 0.48, 0.24, facecolor=SNOW, edgecolor="none",
+    ax.add_patch(FancyBboxPatch((x - 0.3, -1.33), 0.6, 0.24, facecolor=SNOW, edgecolor="none",
                                 boxstyle="round,pad=0,rounding_size=0.05", zorder=6))
-    ax.add_patch(Ellipse((x + 0.2, -0.38), 0.12, 0.42, facecolor=SNOW, zorder=6))
+    ax.add_patch(Ellipse((x + 0.24, -0.38), 0.145, 0.42, facecolor=SNOW, zorder=6))
 
 
-def panel(fig, x, y, w, h, title):
+def panel(fig, x, y, w, h):
     """A rounded code panel; returns a function that writes one line of coloured monospace."""
-    fig.text(x, y + h + 0.014, title, fontsize=14, color=GREY, family="DejaVu Sans")
     ax = fig.add_axes((x, y, w, h))
     ax.set(xlim=(0, w * 1280), ylim=(h * 720, 0))
     ax.axis("off")
@@ -104,20 +103,22 @@ def main(out):
     who, history = allocate(gifts)
     big, best = gifts.max(), gifts.sum() / KIDS
     top = history[-1].max() + 5.2
-    flakes = rng.uniform(size=(70, 3)) * [0.59, 1, 1]  # clear of the text
+    flakes = rng.uniform(size=(70, 3)) * [0.49, 1, 1]  # clear of the text
 
     fig = plt.figure(figsize=(12.8, 7.2), dpi=100, facecolor=NIGHT)
-    ax = fig.add_axes((0.015, 0.0, 0.575, 0.87))
+    ax = fig.add_axes((0.01, 0.0, 0.48, 0.87))
     sky = fig.add_axes((0, 0, 1, 1), zorder=-1)
     text = dict(color=SNOW, family="DejaVu Sans")
     fig.text(0.03, 0.905, "The Santa Claus problem (NP-Hard)", fontsize=28, weight="bold", **text)
-    fig.text(0.61, 0.825, "Santa's approximate solution:", fontsize=17, color=GOLD, weight="bold")
-    fig.text(0.61, 0.735, "give each present to whichever child\nis least happy so far",
+    fig.text(0.51, 0.825, "Santa's approximate solution:", fontsize=17, color=GOLD, weight="bold")
+    fig.text(0.51, 0.735, "give each present to whichever child is\nleast happy so far",
              fontsize=17, linespacing=1.35, **text)
-    lean = panel(fig, 0.61, 0.335, 0.365, 0.32, "Lean (simplified)")
-    output = panel(fig, 0.61, 0.045, 0.365, 0.215, "Output")
-    for n, parts in enumerate(LEAN):
-        lean(n, parts)
+    fig.text(0.51, 0.615, "Prove mathematical properties of your\nPython/JAX code in Lean with noether:",
+             fontsize=17, color=GOLD, weight="bold", linespacing=1.35)
+    source = panel(fig, 0.51, 0.27, 0.465, 0.325)
+    output = panel(fig, 0.51, 0.03, 0.465, 0.215)
+    for n, parts in enumerate(SOURCE):
+        source(n, parts)
     output(0, OUTPUT[0])
 
     def draw(k, falling, frame):
