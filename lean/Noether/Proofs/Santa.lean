@@ -135,3 +135,7 @@ theorem santa_near_optimal {m n : ℕ} (children : Tensor [(n + 1)]) (gifts : Te
   rw [hany, ht] at hlt'
   exact lt_irrefl _ hlt'
 
+-- noether: santa_no_gifts_lost stmt-hash=9019d3dba3bf
+theorem santa_no_gifts_lost {m n : ℕ} (children : Tensor [(n + 1)]) (gifts : Tensor [(m + 1)]) :
+    (Tensor.sum (Noether.scan (fun c x => santa_no_gifts_lost_body c x) ((Tensor.replicate (0 : ℝ)) * children) (m + 1) (fun k => Tensor.elem gifts k))) = (Tensor.sum gifts) := by
+  exact (total children (m + 1) _).trans (Tensor.sum_vec gifts).symm

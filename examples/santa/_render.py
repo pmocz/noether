@@ -1,7 +1,8 @@
 """Render the video for `santa.py`: python examples/santa/_render.py [out.mp4]
 
 Every present goes where the proved kernel's step, `give`, puts it. The band is one present (the
-biggest) tall and starts at the least happy child: the theorem says no stack ever leaves it.
+biggest) tall and starts at the least happy child: `fair` says no stack ever leaves it. The Lean
+statements are simplified; the real ones are in lean/Noether/Generated/Santa.lean.
 """
 
 import sys
@@ -22,7 +23,26 @@ from santa import give, santa  # noqa: E402
 NIGHT, SNOW, GOLD, GREEN = "#0b1a33", "#f4f7fb", "#ffd166", "#7bd88f"
 WRAP = [("#d64045", "#ffd166"), ("#2a9d5c", "#f4f7fb"), ("#3d7bd9", "#ffd166"),
         ("#8e5bd0", "#f4f7fb"), ("#e07a3f", "#f4f7fb")]
-KIDS, FPS, DROP, HOLD, END = 6, 30, 9, 3, 105
+CODE, PANEL, BLUE, GREY = "#e6edf7", "#142a4f", "#8ab4ff", "#93a4c0"
+KIDS, FPS, DROP, HOLD, END = 6, 30, 9, 3, 150
+
+LEAN = [
+    [("theorem ", BLUE), ("no_gifts_lost", GOLD), (" :", CODE)],
+    [("  sum joy = sum gifts", CODE)],
+    [],
+    [("theorem ", BLUE), ("fair", GOLD), (" :", CODE)],
+    [("  max joy - min joy \u2264 max gifts", CODE)],
+    [],
+    [("theorem ", BLUE), ("near_optimal", GOLD), (" :", CODE)],
+    [("  best - min joy \u2264 max gifts", CODE)],
+]
+OUTPUT = [
+    [("$ ", GREY), ("noether check santa.py", CODE)],
+    [("\u2713 ", GREEN), ("no gifts lost", CODE)],
+    [("\u2713 ", GREEN), ("fair to within one gift", CODE)],
+    [("\u2713 ", GREEN), ("within one gift of optimal", CODE)],
+    [("  for any number of kids and gifts", GREY)],
+]
 
 
 def allocate(gifts):
@@ -58,31 +78,47 @@ def child(ax, x, mood):
     ax.add_patch(Ellipse((x + 0.2, -0.38), 0.12, 0.42, facecolor=SNOW, zorder=6))
 
 
+def panel(fig, x, y, w, h, title):
+    """A rounded code panel; returns a function that writes one line of coloured monospace."""
+    fig.text(x, y + h + 0.014, title, fontsize=14, color=GREY, family="DejaVu Sans")
+    ax = fig.add_axes((x, y, w, h))
+    ax.set(xlim=(0, w * 1280), ylim=(h * 720, 0))
+    ax.axis("off")
+    ax.add_patch(FancyBboxPatch((1, 1), w * 1280 - 2, h * 720 - 2, facecolor=PANEL,
+                                edgecolor="#2b4675", boxstyle="round,pad=0,rounding_size=14"))
+    size, step = 14.5, 25.5
+
+    def line(n, parts):
+        x0 = 18
+        for text, color in parts:
+            ax.text(x0, 28 + n * step, text, fontsize=size, color=color, family="DejaVu Sans Mono",
+                    va="center")
+            x0 += len(text) * size * 100 / 72 * 0.602
+
+    return line
+
+
 def main(out):
     rng = np.random.default_rng(25)
     gifts = rng.choice([1.0, 2.0, 3.0, 4.0], size=26, p=[0.25, 0.3, 0.25, 0.2])
     who, history = allocate(gifts)
     big, best = gifts.max(), gifts.sum() / KIDS
     top = history[-1].max() + 5.2
-    flakes = rng.uniform(size=(90, 3))
+    flakes = rng.uniform(size=(70, 3)) * [0.59, 1, 1]  # clear of the text
 
     fig = plt.figure(figsize=(12.8, 7.2), dpi=100, facecolor=NIGHT)
-    ax = fig.add_axes((0.02, 0.0, 0.62, 0.86))
+    ax = fig.add_axes((0.015, 0.0, 0.575, 0.87))
     sky = fig.add_axes((0, 0, 1, 1), zorder=-1)
     text = dict(color=SNOW, family="DejaVu Sans")
-    fig.text(0.04, 0.905, "Santa's problem: keep the least happy child as happy as possible",
-             fontsize=23, weight="bold", **text)
-    fig.text(0.655, 0.80, "His shortcut", fontsize=20, color=GOLD, weight="bold")
-    fig.text(0.655, 0.70, "Always give the next present\nto the least happy child.",
-             fontsize=16.5, linespacing=1.4, **text)
-    fig.text(0.655, 0.595, "Is that any good?", fontsize=20, color=GOLD, weight="bold")
-    fig.text(0.655, 0.40, "Least happy child\nHappiest child\nBiggest present", fontsize=16.5,
-             linespacing=1.55, va="bottom", **text)
-    status = fig.text(0.90, 0.40, "", fontsize=16.5, linespacing=1.55, va="bottom", ha="right",
-                      weight="bold", **text)
-    proof = fig.text(0.655, 0.10, "", fontsize=16.5, linespacing=1.5, va="bottom", color=GREEN,
-                     weight="bold")
-    fig.text(0.655, 0.045, "JAX code, proved in Lean 4 with noether", fontsize=12.5, alpha=0.75, **text)
+    fig.text(0.03, 0.905, "The Santa Claus problem (NP-Hard)", fontsize=28, weight="bold", **text)
+    fig.text(0.61, 0.825, "Santa's approximate solution:", fontsize=17, color=GOLD, weight="bold")
+    fig.text(0.61, 0.735, "give each present to whichever child\nis least happy so far",
+             fontsize=17, linespacing=1.35, **text)
+    lean = panel(fig, 0.61, 0.335, 0.365, 0.32, "Lean (simplified)")
+    output = panel(fig, 0.61, 0.045, 0.365, 0.215, "Output")
+    for n, parts in enumerate(LEAN):
+        lean(n, parts)
+    output(0, OUTPUT[0])
 
     def draw(k, falling, frame):
         """The scene once `k` presents have landed, with the next one a fraction of the way down."""
@@ -99,7 +135,6 @@ def main(out):
         ax.add_patch(Rectangle((-0.55, low), KIDS + 0.1, big, facecolor=GOLD, alpha=0.17, zorder=1))
         for y in (low, low + big):
             ax.plot([-0.55, KIDS - 0.45], [y, y], color=GOLD, lw=1.6, ls="--", alpha=0.8, zorder=2)
-        ax.text(KIDS - 0.47, low + big + 0.18, "biggest present", color=GOLD, fontsize=13, ha="right")
         spread = max(joy.max() - low, 1e-9)
         height = np.zeros(KIDS)
         for g, i in zip(gifts[:k], who[:k]):
@@ -111,7 +146,6 @@ def main(out):
             g, i = gifts[k], who[k]
             y = top + (joy[i] - top) * falling**2
             present(ax, i, y, g, WRAP[int(g) % len(WRAP)])
-        status.set_text(f"{low:.0f}\n{joy.max():.0f}\n{big:.0f}")
 
     writer = FFMpegWriter(fps=FPS, codec="libx264",
                           extra_args=["-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart"])
@@ -123,9 +157,10 @@ def main(out):
                 draw(k + landed, None if landed else (f + 1) / DROP, frame)
                 writer.grab_frame(facecolor=NIGHT)
                 frame += 1
-        proof.set_text("\u2713 Proved: never more than\n    one present from optimal,\n"
-                       "    for any number of children\n    and presents, in any order")
-        for _ in range(END):
+        # the results, one by one
+        for f in range(END):
+            if f % 12 == 0 and f // 12 + 1 < len(OUTPUT):
+                output(f // 12 + 1, OUTPUT[f // 12 + 1])
             draw(len(gifts), None, frame)
             writer.grab_frame(facecolor=NIGHT)
             frame += 1

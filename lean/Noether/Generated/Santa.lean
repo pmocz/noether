@@ -63,6 +63,22 @@ set_option maxRecDepth 8000
   let t12 : Tensor [(n + 1)] := (x0 + t11)
   t12
 
+@[noether_simp] noncomputable def santa_no_gifts_lost_body {n : ℕ} (x0 : Tensor [(n + 1)]) (x1 : ℝ) : Tensor [(n + 1)] :=
+  let t0 : Tensor [(n + 1)] := (Tensor.iota : Tensor [(n + 1)])
+  let t1 : Tensor [(n + 1)] := ((Tensor.replicate (1 : ℝ)) * t0)
+  let t2 : Tensor [(n + 1)] := ((Tensor.replicate (0 : ℝ)) + t1)
+  let t3 : ℝ := (Tensor.minimum x0)
+  let t4 : Mask [(n + 1)] := (Tensor.cmp₂ (· ≤ ·) x0 (Tensor.replicate t3))
+  let t5 : ℝ := (((n + 1) : ℕ) : ℝ)
+  let t6 : ℝ := t5
+  let t7 : ℝ := ((1 : ℝ) * t6)
+  let t8 : Tensor [(n + 1)] := (_where_4 t4 t2 t7)
+  let t9 : ℝ := (Tensor.minimum t8)
+  let t10 : Mask [(n + 1)] := (Tensor.cmp₂ (· = ·) t2 (Tensor.replicate t9))
+  let t11 : Tensor [(n + 1)] := (_where_5 t10 x1 (0 : ℝ))
+  let t12 : Tensor [(n + 1)] := (x0 + t11)
+  t12
+
 
 end Noether.Generated
 

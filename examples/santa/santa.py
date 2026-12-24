@@ -6,6 +6,7 @@ whichever child is least happy so far. Every child values a present the same.
 
 Proved for every number of children and presents, in every order:
 
+* no presents are lost: the children's joy adds up to the worth of all the presents;
 * no two children end up further apart than the biggest present;
 * the least happy child is within one present, the biggest, of what any allocation could give
   them, even one that cuts presents into pieces.
@@ -37,10 +38,15 @@ def near_optimal(f, children, gifts, share):
     return hyps, le(jnp.min(anyone_else), jnp.min(f(children, gifts)) + jnp.max(gifts))
 
 
+def no_gifts_lost(f, children, gifts):
+    return [], eq(jnp.sum(f(children, gifts)), jnp.sum(gifts))
+
+
 @noether.prove(
     Custom(build=fair, name="fair"),
     Custom(build=near_optimal, name="near_optimal",
            extra_args={"share": noether.Real["n + 1", "m + 1"]}),
+    Custom(build=no_gifts_lost, name="no_gifts_lost"),
     shapes={"children": "n + 1", "gifts": "m + 1"},
 )
 def santa(children, gifts):
