@@ -8,19 +8,19 @@ Miles Cranmer's classifier, weights included (he reports 95% accuracy)::
     fft.irfftn(X*d(d(X))).T[:,:3].flat[:57])
 
 It multiplies the image by its own second derivatives, keeps 57 low frequencies, and takes the
-digit with the lowest score. Proved here, for square images of any size:
+digit with the lowest score. Proved here, for square images of any size and any number of digits:
 
-* contrast does not matter: scaling the image by `c` scales every score by `c**2`, so the answer
-  is the same for any `c` but zero, the negative `-X` included;
-* a blank image of any brightness scores zero for every digit;
+* contrast does not matter: the answer is the same for `c * X`, for any `c > 0`, and for the
+  negative `-X`;
+* a blank image, of any brightness, is a 0;
 * only four of the six images in `X*d(d(X))` differ. NumPy's second `d` also differentiates across
   the two components of the first, which gives one image twice, and mixed derivatives commute;
 * so in each frequency's six features, three always sum to zero;
 * on an image with a blank border, as MNIST's have, the doubled image sums to zero.
 
-The first two hold for all weights. That matters because the real
-weights are powers such as `101**20`, which overflow int64 and wrap; Noether reads integers as
-exact, so it could not say what they are. Brightness does matter: the claim that it does not fails.
+The first two hold for all weights. That matters because the real weights are powers such as
+`101**20`, which overflow int64 and wrap; Noether reads integers as exact, so it could not say
+what they are. Brightness does matter: the claim that it does not fails.
 
 The last two make 12 of the 57 features redundant on MNIST-like images. That count, and that these
 kernels compute what the code above does, are checked numerically in `tests/test_mnist_example.py`.
@@ -30,7 +30,7 @@ import jax.numpy as jnp
 from jax.lax import slice_in_dim
 
 import noether
-from noether import Custom, Homogeneous, Invariant, Real, eq, lt, ne
+from noether import Custom, Homogeneous, Invariant, Real, eq
 from noether.spec.trace import opaque
 
 
@@ -48,9 +48,20 @@ def fields(X):
     return tuple(X * s for s in second)
 
 
+def dot(w, image):
+    """`einsum("kij,ij->k", w, image)`: each digit's weights against the image."""
+    return jnp.sum(w * jnp.broadcast_to(image, w.shape), axis=(1, 2))
+
+
+def argmin(scores):
+    """`jnp.argmin`, which Noether has no model of, in operations it does: the first lowest."""
+    index = jnp.arange(scores.shape[0], dtype=float)
+    return jnp.min(jnp.where(scores <= jnp.min(scores), index, 1.0 * scores.shape[0]))
+
+
 SIDE = "n + 2"
 IMAGE = (SIDE, SIDE)
-WEIGHTS = {f"image{i}": IMAGE for i in range(6)}
+WEIGHTS = {f"image{i}": ("digits + 1", *IMAGE) for i in range(6)}
 
 
 def _claim(build, **extra_args):
@@ -64,12 +75,8 @@ def negative(X):
     return -X
 
 
-def same_digit(f, W, X, W2, c):
-    """Scaling the image by `c` leaves the lower of two digits' scores the lower."""
-    return [ne(c, 0.0), lt(f(W, X), f(W2, X))], lt(f(W, c * X), f(W2, c * X))
-
-
-def blank(f, W, X, b):
+def blank_is_0(f, W, X, b):
+    """Every score of a blank image is zero, whatever its brightness, and the first one wins."""
     return eq(f(W, 0.0 * X + b), 0.0)
 
 
@@ -78,19 +85,19 @@ def ignores_brightness(f, W, X, b):
 
 
 @noether.prove(
-    Homogeneous(degree=2, in_="X"),
+    Homogeneous(degree=0, in_="X", scale="positive"),
     Invariant(under=negative, in_="X"),
-    _claim(same_digit, W2={k: Real[IMAGE] for k in WEIGHTS}, c=Real[()]),
-    _claim(blank, b=Real[()]),
+    _claim(blank_is_0, b=Real[()]),
     _claim(ignores_brightness, b=Real[()]),
     shapes={"W": WEIGHTS, "X": IMAGE},
     expect_fail=["ignores_brightness"],
 )
 def tiny_mnist(W, X):
-    """One digit's score; the classifier answers with the lowest of ten.
+    """The digit the classifier answers.
 
-    The FFT and the 57 weights are linear, so together they are fixed weights `W` per digit."""
-    return sum(jnp.sum(w * g) for w, g in zip(W.values(), fields(X)))
+    The FFT and the 57 weights are linear, so together they are one weight per digit for each
+    pixel of the six images."""
+    return argmin(sum(dot(w, g) for w, g in zip(W.values(), fields(X))))
 
 
 @noether.prove(

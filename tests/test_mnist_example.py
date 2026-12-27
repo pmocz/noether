@@ -32,39 +32,53 @@ def example():
 
 
 @pytest.fixture(scope="module")
-def templates():
-    """The six template images of each digit: weights and FFT, applied to one pixel at a time."""
+def weights():
+    """The example's `W` for the posted weights: weights and FFT, applied to one pixel at a time."""
     pixels = np.eye(6 * 28 * 28).reshape(-1, 3, 2, 28, 28)
     waves = np.stack([transform(p) for p in pixels], axis=1)
-    return (WEIGHTS @ waves).reshape(10, 6, 28, 28)
+    per_digit = (WEIGHTS @ waves).reshape(10, 6, 28, 28)
+    return {f"image{i}": per_digit[:, i] for i in range(6)}
+
+
+@pytest.fixture(scope="module")
+def images():
+    rng = np.random.default_rng(0)
+    return [np.pad(rng.random((20, 20)) * (rng.random((20, 20)) > 0.6), 4) for _ in range(100)]
 
 
 @pytest.fixture
-def image():
-    rng = np.random.default_rng(0)
-    return np.pad(rng.random((20, 20)) * (rng.random((20, 20)) > 0.6), 4)
+def image(images):
+    return images[0]
 
 
-def test_the_kernels_are_the_posted_code(example, templates, image):
+def posted(X):
+    return np.argmin(WEIGHTS @ features(X))
+
+
+def test_the_kernel_answers_as_the_posted_code_does(example, weights, images):
     with jax.enable_x64(True):
-        fields = np.stack(example.fields(jnp.asarray(image)))
-        second = image * np.gradient(np.gradient(image))
-        np.testing.assert_allclose(fields, second.reshape(6, 28, 28), atol=1e-15)
-        posted = WEIGHTS @ features(image)
-        ours = [
-            float(example.tiny_mnist({f"image{i}": jnp.asarray(t[i]) for i in range(6)}, jnp.asarray(image)))
-            for t in templates
-        ]
-    np.testing.assert_allclose(ours, posted, rtol=1e-9)
+        W = {k: jnp.asarray(w) for k, w in weights.items()}
+        ours = [int(example.tiny_mnist(W, jnp.asarray(X))) for X in images]
+        fields = np.stack(example.fields(jnp.asarray(images[0])))
+    assert ours == [posted(X) for X in images]
+    assert len(set(ours)) > 3  # the images do not all get one digit
+    second = images[0] * np.gradient(np.gradient(images[0]))
+    np.testing.assert_allclose(fields, second.reshape(6, 28, 28), atol=1e-15)
 
 
-def test_the_theorems_hold_of_the_posted_code(image):
-    posted = WEIGHTS @ features(image)
+def test_argmin_is_numpys_with_ties(example):
+    rng = np.random.default_rng(0)
+    for scores in rng.integers(0, 4, (50, 10)).astype(float):
+        assert int(example.argmin(jnp.asarray(scores))) == np.argmin(scores)
+
+
+def test_the_theorems_hold_of_the_posted_code(images):
+    answers = [posted(X) for X in images]
     for c in (-1.0, 0.01, 3.7):
-        np.testing.assert_allclose(WEIGHTS @ features(c * image), c**2 * posted, rtol=1e-9)
-    assert not (WEIGHTS @ features(np.full((28, 28), 0.7))).any()
-    # the claim that fails: brightness changes the scores
-    assert not np.allclose(WEIGHTS @ features(image + 0.3), posted, rtol=0.01)
+        assert [posted(c * X) for X in images] == answers
+    assert posted(np.full((28, 28), 0.7)) == 0
+    # the claim that fails: brightness changes the answer
+    assert [posted(X + 0.3) for X in images] != answers
 
 
 def test_odd_features_are_three_of_the_posted_ones(example, image):
