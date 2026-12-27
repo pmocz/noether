@@ -12,7 +12,7 @@ import copy
 import functools
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import jax
@@ -62,7 +62,27 @@ class KernelSpec:
                     out.extend(prop.obligations(self.fn, self.specs, self.source))
                 except Exception as exc:  # noqa: BLE001 - re-raised unless it is JAX's own
                     raise _tracing_error(exc, self.name) from exc
-        return out
+        return _distinctly_named(out)
+
+
+def _distinctly_named(obligations: Sequence[Obligation]) -> list[Obligation]:
+    """The obligations, with a number added to a name an earlier one has.
+
+    A property names its theorem after its kind and argument, so two `Invariant`s in `X` ask for
+    one name. Results, cached outcomes, hand proofs and `expect_fail` all go by the name: sharing
+    it would let one claim pass on the other's proof. The first keeps the plain name, and no
+    number gives a name that another property asked for."""
+    asked = {o.name for o in obligations}
+    used: set[str] = set()
+    out: list[Obligation] = []
+    for o in obligations:
+        name, n = o.name, 1
+        while name in used or (n > 1 and name in asked):
+            n += 1
+            name = f"{o.name}_{n}"
+        used.add(name)
+        out.append(o if name == o.name else replace(o, name=name))
+    return out
 
 
 def _tracing_error(exc: Exception, kernel: str) -> Exception:
