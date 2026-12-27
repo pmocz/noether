@@ -38,7 +38,7 @@ set_option maxRecDepth 8000
   let t6 : ℝ := (Tensor.sum t5)
   let t7 : Tensor [n] := (t4 * t4)
   let t8 : ℝ := (Tensor.sum t7)
-  let t9 : ℝ := (Noether.customRoot (t8, t6) (0 : ℝ))
+  let t9 : ℝ := (Noether.customRoot 0x70ad4f649828aee6 (t8, t6) (0 : ℝ))
   let t10 : Bool := (decide (t9 ≥ (0 : ℝ)))
   let t11 : ℝ := (t9 * t8)
   let t12 : Bool := (decide (t11 ≤ t6))

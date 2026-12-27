@@ -49,7 +49,7 @@ theorem les_run_energy_never_grows {h n : ℕ} (theta_a : Tensor [h]) (theta_b :
     generalize les_rhs theta_a theta_b theta_c theta_out v inv_dx nu = k1 at hd ⊢
     generalize les_rhs theta_a theta_b theta_c theta_out
       (v + replicate ((0.5 : ℝ) * s) * k1) inv_dx nu = k2 at hd ⊢
-    generalize Noether.customRoot _ _ = g
+    generalize Noether.customRoot _ _ _ = g
     split
     · next h =>
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h

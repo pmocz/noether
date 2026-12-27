@@ -466,7 +466,9 @@ PDE users. A scan returns its carry only (no stacked outputs) and runs forward.
 `lax.while_loop` is `iterate` for an *opaque* number of steps. Noether proves nothing about
 termination, and needs nothing: an invariant of the body holds after however many steps it takes.
 `lax.custom_root` is an opaque value, so a theorem about an implicit step holds for whatever the
-solver returns, converged or not.
+solver returns, converged or not. The Lean term carries a hash of the solver's jaxpr, so two solves
+are the same value only when they run the same program on the same arguments. A solver that calls
+back into Python has no such hash and is refused.
 
 ---
 

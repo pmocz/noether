@@ -276,7 +276,7 @@ def emit_root(e: Root) -> str:
         if len(e.init) == 1
         else "(" + ", ".join(emit_expr(x) for x in e.init) + ")"
     )
-    return f"(Noether.customRoot {params} {init})"
+    return f"(Noether.customRoot {e.solver} {params} {init})"
 
 
 @dataclass(frozen=True)

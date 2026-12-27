@@ -221,15 +221,17 @@ class While(Expr):
 class Root(Expr):
     """``lax.custom_root``: opaque implicit solve.
 
-    Modelled in Lean by ``Noether.customRoot params init``, which is completely uninterpreted:
+    Modelled in Lean by ``Noether.customRoot solver params init``, which is uninterpreted:
     a theorem proved about a kernel containing ``Root`` holds for *every* solver output,
-    including an unconverged iterative solve. ``solve_jaxpr`` is kept only for the NumPy
-    validation interpreter.
+    including an unconverged iterative solve. ``solver`` says which solver runs (see
+    ``solver.solver_id``), so that two solves are one value only when their programs are the
+    same. ``solve_jaxpr`` is kept only for the NumPy validation interpreter.
     """
 
     params: tuple[Expr, ...]
     init: tuple[Expr, ...]
     ty: Type
+    solver: str
     solve_jaxpr: Any = field(default=None, compare=False, repr=False, hash=False)
     solve_args: tuple[Expr, ...] = field(default=(), compare=False, repr=False, hash=False)
 
@@ -368,6 +370,7 @@ def subst(e: Expr, env: Mapping[str, Expr]) -> Expr:
             tuple(subst(a, env) for a in e.params),
             tuple(subst(a, env) for a in e.init),
             e.ty,
+            e.solver,
             e.solve_jaxpr,
             tuple(subst(a, env) for a in e.solve_args),
         )

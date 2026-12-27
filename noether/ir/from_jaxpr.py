@@ -43,6 +43,7 @@ from .core import (
 from .idiom import match_roll
 from .registry import _index_in_range, lookup
 from .shapes import dim_add, dim_le_always, dim_sub, dim_to_lean, dim_vars, dims_equal, from_jax_dim, from_jax_shape
+from .solver import solver_id
 
 # Handlers take (ctx, eqn, lowered_args) and return an Expr (or a tuple of them
 # for multi-output primitives).
@@ -1274,7 +1275,7 @@ def _digest(func: Func) -> bytes:
         elif dataclasses.is_dataclass(x):
             h.update(type(x).__name__.encode())
             for f in dataclasses.fields(x):
-                if f.name != "solve_jaxpr":  # for the interpreter only; it is never emitted
+                if f.name != "solve_jaxpr":  # for the interpreter only; `solver` stands for it
                     add(getattr(x, f.name))
         else:
             h.update(f"{type(x).__name__}:{x!r};".encode())
@@ -1398,6 +1399,7 @@ def _lower_hi_primitive(ctx, eqn, args):
             params=params,
             init=init,
             ty=ty,
+            solver=solver_id(prim.solve_jaxpr),
             solve_jaxpr=prim.solve_jaxpr,
             solve_args=solve_args,
         )

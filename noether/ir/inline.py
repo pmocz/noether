@@ -70,6 +70,7 @@ def _go(e: Expr, env: dict[str, Expr], expand_calls: bool) -> Expr:
             tuple(_go(a, env, expand_calls) for a in e.params),
             tuple(_go(a, env, expand_calls) for a in e.init),
             e.ty,
+            e.solver,
             e.solve_jaxpr,
             tuple(_go(a, env, expand_calls) for a in e.solve_args),
         )

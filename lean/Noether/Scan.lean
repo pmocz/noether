@@ -117,12 +117,13 @@ theorem whileLoop_preserves_fst {C₁ C₂ α : Type} {g : C₁ → α}
 
 /-! ## Opaque implicit solves (`lax.custom_root`)
 
-`customRoot params init` is an opaque value of the same type as `init`, deterministic in its
-parameters and initial guess. A theorem proved about a kernel containing `customRoot` holds for
+`customRoot solver params init` is an opaque value of the same type as `init`, deterministic in
+the solver, its parameters and the initial guess. `solver` is a hash of the solver's program: two
+solves are the same value only when they run the same one. A theorem proved about a kernel containing `customRoot` holds for
 **every** possible solver output — including an unconverged iterative solve (such as
 early-stopped GMRES or CG). -/
 
 /-- Opaque root returned by `lax.custom_root`. -/
-opaque customRoot {α β : Type} (_params : β) (init : α) : α := init
+opaque customRoot {α β : Type} (_solver : ℕ) (_params : β) (init : α) : α := init
 
 end Noether
