@@ -117,14 +117,10 @@ def photo_negative(X):
     return 1.0 - X
 
 
-def ignores_sign(f, A, F, X):
-    return eq(f(A, F, sign_flip(X)), f(A, F, X))
-
-
 @noether.prove(
     Homogeneous(degree=0, in_="X", scale="positive"),
+    Invariant(under=sign_flip, in_="X"),
     Invariant(under=photo_negative, in_="X"),
-    _claim(ignores_sign),
     _claim(ignores_brightness, b=Real[()]),
     shapes={"A": ("digits + 1", "k"), "F": TRANSFORM, "X": IMAGE},
 )

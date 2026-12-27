@@ -130,8 +130,8 @@ theorem centered_mnist_homogeneous0_X {digits k n : ℕ} (A : Tensor [(digits + 
   exact affine _ _ _ _ _ _ _ X _lambda 0 hyp0.ne'
 
 
--- noether: centered_mnist_invariant_X stmt-hash=8837e27abfd8
-theorem centered_mnist_invariant_X {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F_image0 : Tensor [k, (n + 2), (n + 2)]) (F_image1 : Tensor [k, (n + 2), (n + 2)]) (F_image2 : Tensor [k, (n + 2), (n + 2)]) (F_image3 : Tensor [k, (n + 2), (n + 2)]) (F_image4 : Tensor [k, (n + 2), (n + 2)]) (F_image5 : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (hdom0 : ((((((n ^ 2) + (4 * n)) + 4) : ℕ) : ℝ)) ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom3 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
+-- noether: centered_mnist_invariant_X_2 stmt-hash=0e135d00c7da
+theorem centered_mnist_invariant_X_2 {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F_image0 : Tensor [k, (n + 2), (n + 2)]) (F_image1 : Tensor [k, (n + 2), (n + 2)]) (F_image2 : Tensor [k, (n + 2), (n + 2)]) (F_image3 : Tensor [k, (n + 2), (n + 2)]) (F_image4 : Tensor [k, (n + 2), (n + 2)]) (F_image5 : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (hdom0 : ((((((n ^ 2) + (4 * n)) + 4) : ℕ) : ℝ)) ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom3 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
     (centered_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 ((Tensor.replicate (1 : ℝ)) - X)) = (centered_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 X) := by
   have h : replicate 1 - X = replicate (-1) * X + replicate 1 := by
     funext i; simp only [add_apply, sub_apply, mul_apply, replicate_apply]; ring
@@ -148,8 +148,8 @@ theorem centered_mnist_ignores_brightness {digits k n : ℕ} (A : Tensor [(digit
   exact affine _ _ _ _ _ _ _ X 1 b one_ne_zero
 
 
--- noether: centered_mnist_ignores_sign stmt-hash=8f7457f45885
-theorem centered_mnist_ignores_sign {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F_image0 : Tensor [k, (n + 2), (n + 2)]) (F_image1 : Tensor [k, (n + 2), (n + 2)]) (F_image2 : Tensor [k, (n + 2), (n + 2)]) (F_image3 : Tensor [k, (n + 2), (n + 2)]) (F_image4 : Tensor [k, (n + 2), (n + 2)]) (F_image5 : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (hdom0 : ((((((n ^ 2) + (4 * n)) + 4) : ℕ) : ℝ)) ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom3 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
+-- noether: centered_mnist_invariant_X stmt-hash=4c777fd6979a
+theorem centered_mnist_invariant_X {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F_image0 : Tensor [k, (n + 2), (n + 2)]) (F_image1 : Tensor [k, (n + 2), (n + 2)]) (F_image2 : Tensor [k, (n + 2), (n + 2)]) (F_image3 : Tensor [k, (n + 2), (n + 2)]) (F_image4 : Tensor [k, (n + 2), (n + 2)]) (F_image5 : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (hdom0 : ((((((n ^ 2) + (4 * n)) + 4) : ℕ) : ℝ)) ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom3 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
     (centered_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 (Tensor.map (fun x => -x) X)) = (centered_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 X) := by
   have h : Tensor.map (fun x => -x) X = replicate (-1) * X + replicate 0 := by
     funext i; simp only [map_apply, add_apply, mul_apply, replicate_apply]; ring
