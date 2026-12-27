@@ -96,7 +96,7 @@ from .typing import Bool, Int, Real
 from .roundoff import error_bound
 from .validate import validate
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 #: Reductions usable as the ``R`` in ``Conserves(R)``.
 sum = _jnp.sum
