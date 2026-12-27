@@ -7,10 +7,12 @@ with a hint -- never an approximation.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
-
+import hashlib
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -1192,9 +1194,7 @@ def _lower_call(ctx, eqn, args):
     sub = lower_closed_jaxpr(
         inner, base, param_names=_arg_names(inner), param_types=[a.ty for a in args]
     )
-    unique = _unique_def_name(base, sub)
-    if unique != base:
-        sub = dataclasses.replace(sub, name=unique)
+    sub = _uniquely_named(dataclasses.replace(sub, name=_unique_def_name(base, sub)))
     if kernel is not None:
         sub = dataclasses.replace(sub, kernel=kernel)
     ctx.subfuncs.append(sub)
@@ -1217,6 +1217,70 @@ def _unique_def_name(base: str, func: Func) -> str:
     if sig not in seen:
         seen[sig] = base if not seen else f"{base}_{len(seen) + 1}"
     return seen[sig]
+
+
+#: Definition name -> digest of the definition it stands for, within one kernel's module.
+_DEFINITIONS: contextvars.ContextVar[dict[str, bytes] | None] = contextvars.ContextVar(
+    "noether_definitions", default=None
+)
+
+
+@contextlib.contextmanager
+def one_module():
+    """Everything lowered inside goes to one Lean module, where a name has one meaning."""
+    token = _DEFINITIONS.set({})
+    try:
+        yield
+    finally:
+        _DEFINITIONS.reset(token)
+
+
+def _uniquely_named(func: Func) -> Func:
+    """``func``, renamed if its name already stands for a different definition.
+
+    Definitions are merged by name, so two that differ must never share one: Lean would be shown
+    the first in place of the second, and could prove a claim that is false of the code. JAX
+    gives one name to ``jnp.gradient(u, axis=0)`` and ``jnp.gradient(u, axis=1)``, and the
+    bodies of two loops in one kernel are both ``<kernel>_body``.
+    """
+    known = _DEFINITIONS.get()
+    assert known is not None, "lower_closed_jaxpr opens a module when there is none"
+    digest = _digest(func)
+    name, n = func.name, 1
+    while known.setdefault(name, digest) != digest:
+        n += 1
+        name = f"{func.name}_alt{n}"
+    return func if name == func.name else dataclasses.replace(func, name=name)
+
+
+def _digest(func: Func) -> bytes:
+    """A hash of all that a definition says: every field of every node, array contents included."""
+    h = hashlib.sha256()
+
+    def add(x) -> None:
+        if isinstance(x, Func) and x is not func:
+            h.update(f"<{x.name}>".encode())  # already unique, so the name is the definition
+        elif isinstance(x, Func):
+            add((x.params, x.body, x.result))
+        elif isinstance(x, (np.ndarray, np.generic)):
+            h.update(f"{x.dtype}{x.shape}".encode())
+            h.update(np.ascontiguousarray(x).tobytes())
+        elif isinstance(x, Mapping):
+            add(sorted(x.items()))
+        elif isinstance(x, (tuple, list)):
+            h.update(f"({len(x)}".encode())
+            for y in x:
+                add(y)
+        elif dataclasses.is_dataclass(x):
+            h.update(type(x).__name__.encode())
+            for f in dataclasses.fields(x):
+                if f.name != "solve_jaxpr":  # for the interpreter only; it is never emitted
+                    add(getattr(x, f.name))
+        else:
+            h.update(f"{type(x).__name__}:{x!r};".encode())
+
+    add(func)
+    return h.digest()
 
 
 def _arg_names(closed) -> Sequence[str] | None:
@@ -1266,7 +1330,7 @@ def _lower_scan(ctx, eqn, args):
         )
     num_consts, num_carry = _scan_arity(p)
     length = from_jax_dim(p["length"])
-    body = lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body"))
+    body = _uniquely_named(lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body")))
     ctx.subfuncs.append(body)
     ctx.subfuncs.extend(body.subfuncs)
 
@@ -1292,8 +1356,8 @@ def _lower_while(ctx, eqn, args):
     p = eqn.params
     cond_nconsts = int(p["cond_nconsts"])
     body_nconsts = int(p["body_nconsts"])
-    cond = lower_closed_jaxpr(p["cond_jaxpr"], _lean_name(f"{ctx.name}_cond"))
-    body = lower_closed_jaxpr(p["body_jaxpr"], _lean_name(f"{ctx.name}_body"))
+    cond = _uniquely_named(lower_closed_jaxpr(p["cond_jaxpr"], _lean_name(f"{ctx.name}_cond")))
+    body = _uniquely_named(lower_closed_jaxpr(p["body_jaxpr"], _lean_name(f"{ctx.name}_body")))
     ctx.subfuncs.extend([cond, *cond.subfuncs, body, *body.subfuncs])
 
     cond_consts = tuple(args[:cond_nconsts])
@@ -1445,6 +1509,11 @@ def lower_closed_jaxpr(
     param_types: Sequence[Type] | None = None,
 ) -> Func:
     """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
+    if _DEFINITIONS.get() is None:
+        with one_module():
+            return lower_closed_jaxpr(
+                closed, name, param_names=param_names, source=source, param_types=param_types
+            )
     jaxpr = closed.jaxpr
     ctx = LoweringCtx(name, source)
     env: dict[Any, Expr] = {}

@@ -18,6 +18,7 @@ from typing import Any
 import jax
 
 from .errors import UnsupportedShape, SpecError
+from .ir.from_jaxpr import one_module
 from .numpy_code import agree, call_kernel, from_numpy
 from .spec.properties import Custom, Property
 from .spec.trace import Obligation, is_tracing, kernel_call, tracing
@@ -55,7 +56,7 @@ class KernelSpec:
             agree(self.numpy_fn, self.specs)
             self._numpy_agrees = True
         out: list[Obligation] = []
-        with jax.enable_x64(self.x64), tracing():
+        with jax.enable_x64(self.x64), tracing(), one_module():
             for prop in self.properties:
                 try:
                     out.extend(prop.obligations(self.fn, self.specs, self.source))

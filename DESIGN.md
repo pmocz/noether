@@ -347,6 +347,11 @@ A sub-jaxpr with one result becomes a **separate Lean definition**, not inlined.
 proof-engineering decision: it keeps generated Lean readable and lets a lemma about a helper be
 reused by every caller. A call with several results is inlined.
 
+Definitions are merged by name, so within a kernel's module a name stands for one definition, by
+content. JAX gives `jnp.gradient(u, axis=0)` and `jnp.gradient(u, axis=1)` one name, and two
+loops in a kernel both have a `<kernel>_body`; the second becomes `gradient_alt2`. Sharing the
+name would show Lean the wrong program, and let it prove false claims.
+
 A call to another `@prove`d kernel goes further. The caller imports that kernel's proved
 theorems and sees its definition as irreducible, so the proof can use only what the callee was
 proved to satisfy. A callee with a partial operation inside is unfolded instead, because its
