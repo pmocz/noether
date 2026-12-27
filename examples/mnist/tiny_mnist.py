@@ -1,0 +1,134 @@
+"""What a 154-byte MNIST classifier can and cannot see, proved in Lean.
+
+Miles Cranmer's classifier, weights included (he reports 95% accuracy)::
+
+    from numpy import*
+    d=gradient
+    p=argmin([*b"+0GZe1hI-YUmra./_J&UyWxx=xq3f+2_e|#p&fw&0 &SsG-R.b%]Ho@9P"]**c_[11:21]@
+    fft.irfftn(X*d(d(X))).T[:,:3].flat[:57])
+
+It multiplies the image by its own second derivatives, keeps 57 low frequencies, and takes the
+digit with the lowest score. Proved here, for square images of any size:
+
+* contrast does not matter: scaling the image by `c` scales every score by `c**2`, so the answer
+  is the same for any `c` but zero, the negative `-X` included;
+* a blank image of any brightness scores zero for every digit;
+* only four of the six images in `X*d(d(X))` differ. NumPy's second `d` also differentiates across
+  the two components of the first, which gives one image twice, and mixed derivatives commute;
+* so in each frequency's six features, three always sum to zero;
+* on an image with a blank border, as MNIST's have, the doubled image sums to zero.
+
+The first two hold for all weights. That matters because the real
+weights are powers such as `101**20`, which overflow int64 and wrap; Noether reads integers as
+exact, so it could not say what they are. Brightness does matter: the claim that it does not fails.
+
+The last two make 12 of the 57 features redundant on MNIST-like images. That count, and that these
+kernels compute what the code above does, are checked numerically in `tests/test_mnist_example.py`.
+"""
+
+import jax.numpy as jnp
+from jax.lax import slice_in_dim
+
+import noether
+from noether import Custom, Homogeneous, Invariant, Real, eq, lt, ne
+from noether.spec.trace import opaque
+
+
+def d(u):
+    """`numpy.gradient` of an image: its derivatives down the rows and along the columns."""
+    return jnp.gradient(u, axis=0), jnp.gradient(u, axis=1)
+
+
+def fields(X):
+    """`X*d(d(X))`: NumPy's array of shape (3, 2, n, n), as its six images in order."""
+    down, along = d(X)
+    across = along - down  # `d` along the axis that holds the two components
+    (down_down, down_along), (along_down, along_along) = d(down), d(along)
+    second = (across, across, down_down, along_down, down_along, along_along)
+    return tuple(X * s for s in second)
+
+
+SIDE = "n + 2"
+IMAGE = (SIDE, SIDE)
+WEIGHTS = {f"image{i}": IMAGE for i in range(6)}
+
+
+def _claim(build, **extra_args):
+    """A claim that says `tiny_mnist(...)` and not the kernel's body."""
+    return Custom(
+        name=build.__name__, build=lambda f, **args: build(opaque(f), **args), extra_args=extra_args
+    )
+
+
+def negative(X):
+    return -X
+
+
+def same_digit(f, W, X, W2, c):
+    """Scaling the image by `c` leaves the lower of two digits' scores the lower."""
+    return [ne(c, 0.0), lt(f(W, X), f(W2, X))], lt(f(W, c * X), f(W2, c * X))
+
+
+def blank(f, W, X, b):
+    return eq(f(W, 0.0 * X + b), 0.0)
+
+
+def ignores_brightness(f, W, X, b):
+    return eq(f(W, X + b), f(W, X))
+
+
+@noether.prove(
+    Homogeneous(degree=2, in_="X"),
+    Invariant(under=negative, in_="X"),
+    _claim(same_digit, W2={k: Real[IMAGE] for k in WEIGHTS}, c=Real[()]),
+    _claim(blank, b=Real[()]),
+    _claim(ignores_brightness, b=Real[()]),
+    shapes={"W": WEIGHTS, "X": IMAGE},
+    expect_fail=["ignores_brightness"],
+)
+def tiny_mnist(W, X):
+    """One digit's score; the classifier answers with the lowest of ten.
+
+    The FFT and the 57 weights are linear, so together they are fixed weights `W` per digit."""
+    return sum(jnp.sum(w * g) for w, g in zip(W.values(), fields(X)))
+
+
+@noether.prove(
+    Custom(name="commutes", build=lambda f, X: eq(f(X)[0], f(X)[1])), shapes={"X": IMAGE}
+)
+def mixed(X):
+    """The two mixed second derivatives, from the six images."""
+    _, _, _, along_down, down_along, _ = fields(X)
+    return along_down, down_along
+
+
+def _sum_to_zero(f, X, cos, sin, r):
+    first, second, third = f(X, cos, sin, r)
+    return eq(first + second + third, 0.0)
+
+
+@noether.prove(
+    Custom(name="sum_to_zero", build=_sum_to_zero),
+    shapes={"X": IMAGE, "cos": IMAGE, "sin": IMAGE, "r": ()},
+)
+def odd_features(X, cos, sin, r):
+    """Three of the six features at the image frequency whose waves are `cos` and `sin`.
+
+    The FFT also runs over the six images, 3 by 2. These have frequency 1 along the 2, and along
+    the 3 the cube roots of one: 1 and -1/2 ± r i, with r = sqrt(3)/2, though any r will do."""
+    a, b, c, e, g, h = (jnp.sum(cos * u) for u in fields(X))
+    _, _, cs, es, gs, hs = (jnp.sum(sin * u) for u in fields(X))
+    real, imag = (c - e) + (g - h), (cs - es) - (gs - hs)
+    return (a - b) + real, (a - b) - 0.5 * real - r * imag, (a - b) - 0.5 * real + r * imag
+
+
+def blank_border(f, X):
+    n = X.shape[0]
+    edges = [slice_in_dim(X, k, k + 1, axis=a) for a in (0, 1) for k in (0, n - 1)]
+    return [eq(e, jnp.zeros(e.shape)) for e in edges], eq(f(X), 0.0)
+
+
+@noether.prove(_claim(blank_border), shapes={"X": IMAGE})
+def doubled(X):
+    """The sum of the image that `X*d(d(X))` contains twice."""
+    return jnp.sum(fields(X)[0])

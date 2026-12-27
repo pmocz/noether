@@ -66,6 +66,8 @@ class Result:
     #: hypotheses or they could not be evaluated. See :mod:`noether.witness`.
     witnessed: bool | None = None
     witness_detail: str = ""
+    #: What Noether rebuilt while lowering the kernel; see :mod:`noether.ir.idiom`.
+    idioms: tuple[str, ...] = ()
 
     @property
     def vacuous_risk(self) -> bool:
@@ -186,6 +188,8 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
             if verbose and r.statement:
                 for sl in r.statement.strip().splitlines():
                     lines.append(f"      | {sl}")
+        for note in dict.fromkeys(n for r in group for n in r.idioms):
+            lines.append(f"  note: {note}")
         lines.append("")
 
     counts: dict[str, int] = {}

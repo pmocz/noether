@@ -324,7 +324,7 @@ keeps them off `main`, and the workflow re-proves everything with `--no-cache` o
 | `AdjointCorrect(wrt=x, against=g)` | `⟨J v, w⟩ = ⟨v, Jᵀ w⟩` — the kernel's reverse-mode rule, a hand-written `custom_vjp` included, is the adjoint of `g`'s forward derivative |
 | `RematEquivalent(to=g, wrt=x)` | `f = g`, and their pullbacks agree — a `jax.checkpoint` kernel computes what the plain one does, gradients included |
 | `Equivalent(to=g)` | `f(x) = g(x)` — a fused or rewritten kernel is its reference, so the reference's theorems carry over |
-| `Custom(build=...)` | anything the above cannot say |
+| `Custom(build=...)`, or `@noether.theorem(kernel, name)` | anything the above cannot say |
 | `Rounded(prop)` | `prop` for the program as it runs in floats: a drift bound for `Conserves`, the same statement for orders and `Equivariant`, including a mirror of several fields |
 | `ErrorBound()` | every entry of the float result is within a computed radius of the exact result, for every format and input |
 
@@ -479,6 +479,11 @@ not available to its callers: prove it on the helper first.
 `examples/finite_volume/compose.py` shows both cases, including a 1000-step loop
 over a proved step.
 
+`examples/santa/santa.py` proves an approximation algorithm the same way. The Santa Claus
+Problem, handing out presents so the least happy child is as happy as possible, is NP-hard; a
+`lax.scan` that gives each present to the least happy child so far ends within one present of
+the optimum, for every number of children and presents, when all children value a present alike.
+
 This applies to calls through the name `@prove` (or `prove(fn, ...)`) returns,
 made at the shapes the helper declares. A helper with a partial operation
 (division, square root, `log`) is still unfolded into its callers, because its
@@ -569,6 +574,8 @@ lean/               Lean 4 package (Tensor model, lemmas, noether_auto)
 examples/           finite volume (1D, a periodic 2D grid with constrained transport, and a
                     moving contact that keeps velocity and pressure exactly),
                     time loop, heat smoother, negative controls,
+                    santa/ (a fairness guarantee for the Santa Claus Problem),
+                    mnist/ (what a 154-byte digit classifier can and cannot see),
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
@@ -582,7 +589,8 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     forward error bounds),
                     equinox/ (equinox.Module models as arguments), leanncd/ (adjoints, checkpoints,
                     rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
-                    with an unconverged solver, and a certified neural flux limiter)
+                    with an unconverged solver, and a certified neural flux limiter),
+                    turbulence/ (a neural subgrid closure that is stable for all weights)
 ```
 
 `DESIGN.md` covers the reasoning behind these choices in detail, including the

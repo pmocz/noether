@@ -170,17 +170,41 @@ def _gathered(prim, operand: np.ndarray, indices: list[np.ndarray], params: dict
     return out
 
 
-def _scattered(prim, operand, indices, updates, params, add: bool) -> np.ndarray:
-    """A scatter at concrete indices: each update lands where a one-hot update of it lands."""
+def _scattered(prim, operand, indices, updates, params, mode: str) -> np.ndarray:
+    """A scatter at concrete indices: each update lands where a one-hot update of it lands.
+
+    mode "set" overwrites, "add" adds and "mul" multiplies (`x.at[i].set`, `.add`, `.multiply`). The
+    landing places are found by binding the scatter itself to numbers: a 1 into zeros for set and add,
+    a 2 into ones for mul, whose other updates are the neutral 1.
+    """
     out = operand.copy()
     for j in np.ndindex(updates.shape):
         with jax.ensure_compile_time_eval():
-            zero = jnp.zeros(operand.shape, jnp.float64)
-            hot = jnp.zeros(updates.shape, jnp.float64).at[j].set(1.0)
-            landed = np.asarray(prim.bind(zero, jnp.asarray(indices), hot, **params))
+            if mode == "mul":
+                base = jnp.ones(operand.shape, jnp.float64)
+                hot = jnp.ones(updates.shape, jnp.float64).at[j].set(2.0)
+                landed = np.asarray(prim.bind(base, jnp.asarray(indices), hot, **params)) != 1.0
+            else:
+                zero = jnp.zeros(operand.shape, jnp.float64)
+                hot = jnp.zeros(updates.shape, jnp.float64).at[j].set(1.0)
+                landed = np.asarray(prim.bind(zero, jnp.asarray(indices), hot, **params))
         for pos in zip(*np.nonzero(landed)):
-            out[pos] = out[pos] + updates[j] if add else updates[j]
+            if mode == "add":
+                out[pos] = out[pos] + updates[j]
+            elif mode == "mul":
+                out[pos] = out[pos] * updates[j]
+            else:
+                out[pos] = updates[j]
     return out
+
+
+_SCATTER_MODES = {
+    "scatter": "set",
+    "scatter-add": "add",
+    "scatter_add": "add",
+    "scatter-mul": "mul",
+    "scatter_mul": "mul",
+}
 
 
 def _updated(prim, operand, update, starts, params) -> np.ndarray:
@@ -256,9 +280,9 @@ def _eval(jaxpr: jcore.Jaxpr, consts, args) -> list[np.ndarray]:
         elif name == "dynamic_update_slice":
             starts = [_concrete(i) for i in ins[2:]]
             outs = [_updated(eqn.primitive, ins[0], ins[1], starts, params)]
-        elif name in ("scatter", "scatter-add", "scatter_add"):
-            add = name != "scatter"
-            outs = [_scattered(eqn.primitive, ins[0], _concrete(ins[1]), ins[2], params, add)]
+        elif name in _SCATTER_MODES:
+            mode = _SCATTER_MODES[name]
+            outs = [_scattered(eqn.primitive, ins[0], _concrete(ins[1]), ins[2], params, mode)]
         elif name in _STRUCTURAL:
             outs = [_STRUCTURAL[name](*ins, **params)]
         else:
