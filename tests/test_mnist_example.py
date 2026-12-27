@@ -84,6 +84,21 @@ def test_the_theorems_hold_of_the_posted_code(images):
     assert [posted(1.0 - X) for X in images] != answers
 
 
+def test_centered_mnist_ignores_brightness_too(example, fft, images):
+    """`X-X.mean()` in place of the first `X` of the posted code."""
+
+    def answer(X):
+        G = (X - X.mean()) * np.gradient(np.gradient(X))
+        return np.argmin(WEIGHTS @ transform(G))
+
+    answers = [answer(X) for X in images]
+    with jax.enable_x64(True):
+        A, F = jnp.asarray(WEIGHTS, dtype=float), {k: jnp.asarray(f) for k, f in fft.items()}
+        assert [int(example.centered_mnist(A, F, jnp.asarray(X))) for X in images] == answers
+    for c, b in ((1.0, 0.3), (-1.0, 1.0), (0.2, 0.5), (-3.0, 0.0)):
+        assert [answer(c * X + b) for X in images] == answers
+
+
 def test_odd_features_are_three_of_the_posted_ones(example, image):
     k = 2 * np.pi * (np.arange(28) / 28)[:, None] + 2 * np.pi * np.arange(28) / 54
     ends = np.r_[1, np.full(26, 2), 1] / (6 * 28 * 54)  # irfft counts the inner columns twice

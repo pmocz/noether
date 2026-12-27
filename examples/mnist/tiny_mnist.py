@@ -14,15 +14,18 @@ digit with the lowest score. Proved here, for square images of any size and any 
 * nor does the sign: it is the same for `-X`. That is not the photo negative `1 - X`, which also
   shifts the brightness and can change the answer;
 * a blank image, of any brightness, is a 0;
+* with `X-X.mean()` in place of the first `X`, brightness does not matter either, so the photo
+  negative gets the same answer. The posted weights still do: 94.9% of MNIST's test images, where
+  the posted code gets 95.1%, and on their photo negatives 94.9% against 39.7% (measured);
 * only four of the six images in `X*d(d(X))` differ. NumPy's second `d` also differentiates across
   the two components of the first, which gives one image twice, and mixed derivatives commute;
 * so in each frequency's six features, three always sum to zero;
 * on an image with a blank border, as MNIST's have, the doubled image sums to zero.
 
-The first three hold for all weights `A`, and for any linear transform `F` in place of the FFT. That
+The first four hold for all weights `A`, and for any linear transform `F` in place of the FFT. That
 matters because the real weights are powers such as `101**20`, which overflow int64 and wrap;
 Noether reads integers as exact, so it could not say what they are. Brightness does matter: the
-claim that it does not fails.
+claim that it does not, which `centered_mnist` proves, fails for `tiny_mnist`.
 
 The last two make 12 of the 57 features redundant on MNIST-like images. That count, and that these
 kernels compute what the code above does, are checked numerically in `tests/test_mnist_example.py`.
@@ -48,6 +51,11 @@ def fields(X):
     (down_down, down_along), (along_down, along_along) = d(down), d(along)
     second = (across, across, down_down, along_down, down_along, along_along)
     return tuple(X * s for s in second)
+
+
+def centered_fields(X):
+    """`(X-X.mean())*d(d(X))`. The derivatives do not see the constant that is taken away."""
+    return fields(X - jnp.mean(X))
 
 
 def fft(F, images):
@@ -103,6 +111,22 @@ def tiny_mnist(A, F, X):
 
     `A` is the weights, `[*b"+0GZe1h..."]**c_[11:21]`, and `F` the FFT."""
     return argmin(A @ fft(F, fields(X)))
+
+
+def photo_negative(X):
+    return 1.0 - X
+
+
+@noether.prove(
+    Homogeneous(degree=0, in_="X", scale="positive"),
+    Invariant(under=photo_negative, in_="X"),
+    _claim(ignores_brightness, b=Real[()]),
+    shapes={"A": ("digits + 1", "k"), "F": TRANSFORM, "X": IMAGE},
+)
+def centered_mnist(A, F, X):
+    """Not the posted classifier, but it with the image's mean taken away first: `X-X.mean()` in
+    place of the first `X`. Brightness does not matter then, nor the photo negative `1 - X`."""
+    return argmin(A @ fft(F, centered_fields(X)))
 
 
 @noether.prove(
