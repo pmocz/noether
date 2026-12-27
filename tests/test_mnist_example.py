@@ -80,6 +80,8 @@ def test_the_theorems_hold_of_the_posted_code(images):
     assert posted(np.full((28, 28), 0.7)) == 0
     # the claim that fails: brightness changes the answer
     assert [posted(X + 0.3) for X in images] != answers
+    # and so does the photo negative, which `sign_flip` is not
+    assert [posted(1.0 - X) for X in images] != answers
 
 
 def test_odd_features_are_three_of_the_posted_ones(example, image):

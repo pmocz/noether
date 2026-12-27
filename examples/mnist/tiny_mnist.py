@@ -10,15 +10,16 @@ Miles Cranmer's classifier, weights included (he reports 95% accuracy)::
 It multiplies the image by its own second derivatives, keeps 57 low frequencies, and takes the
 digit with the lowest score. Proved here, for square images of any size and any number of digits:
 
-* contrast does not matter: the answer is the same for `c * X`, for any `c > 0`, and for the
-  negative `-X`;
+* contrast does not matter: the answer is the same for `c * X`, for any `c > 0`;
+* nor does the sign: it is the same for `-X`. That is not the photo negative `1 - X`, which also
+  shifts the brightness and can change the answer;
 * a blank image, of any brightness, is a 0;
 * only four of the six images in `X*d(d(X))` differ. NumPy's second `d` also differentiates across
   the two components of the first, which gives one image twice, and mixed derivatives commute;
 * so in each frequency's six features, three always sum to zero;
 * on an image with a blank border, as MNIST's have, the doubled image sums to zero.
 
-The first two hold for all weights `A`, and for any linear transform `F` in place of the FFT. That
+The first three hold for all weights `A`, and for any linear transform `F` in place of the FFT. That
 matters because the real weights are powers such as `101**20`, which overflow int64 and wrap;
 Noether reads integers as exact, so it could not say what they are. Brightness does matter: the
 claim that it does not fails.
@@ -76,7 +77,7 @@ def _claim(build, **extra_args):
     )
 
 
-def negative(X):
+def sign_flip(X):
     return -X
 
 
@@ -91,7 +92,7 @@ def ignores_brightness(f, A, F, X, b):
 
 @noether.prove(
     Homogeneous(degree=0, in_="X", scale="positive"),
-    Invariant(under=negative, in_="X"),
+    Invariant(under=sign_flip, in_="X"),
     _claim(blank_is_0, b=Real[()]),
     _claim(ignores_brightness, b=Real[()]),
     shapes={"A": ("digits + 1", "k"), "F": TRANSFORM, "X": IMAGE},
