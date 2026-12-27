@@ -575,6 +575,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     moving contact that keeps velocity and pressure exactly),
                     time loop, heat smoother, negative controls,
                     santa/ (a fairness guarantee for the Santa Claus Problem),
+                    mnist/ (what a 154-byte digit classifier can and cannot see),
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
