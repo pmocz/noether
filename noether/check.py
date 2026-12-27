@@ -652,6 +652,7 @@ class Checker:
             lean_file=str(self.project.generated_file(module)),
             witnessed=found.found,
             witness_detail=found.detail,
+            idioms=o.func.idioms,
         )
 
 

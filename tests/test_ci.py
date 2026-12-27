@@ -8,6 +8,7 @@ one in a temporary directory, so nothing here touches the committed modules.
 
 from pathlib import Path
 
+import jax.numpy as jnp
 import pytest
 
 import noether as nth
@@ -20,6 +21,7 @@ from noether.report import (
     exit_code,
     github_annotations,
     ledger_from,
+    render,
     render_markdown,
 )
 
@@ -100,6 +102,21 @@ def test_a_library_change_invalidates_cached_passes(tmp_path: Path):
     (tmp_path / "lean" / "Noether" / "Tensor.lean").write_text("-- tensors, changed\n")
     _checker(tmp_path, lean).check([kernel])
     assert lean.runs == 2
+
+
+# --------------------------------------------------------------------------- idioms
+
+
+def test_the_report_says_when_an_idiom_was_rebuilt(tmp_path: Path):
+    def rolled(u, c):
+        return u - c * (u - jnp.roll(u, 1))
+
+    note = "note: jnp.roll rebuilt as a single operation"
+    lean = StubLean(proves=True)
+    for _ in range(2):  # a cached result reports it too
+        results = _checker(tmp_path, lean).check([_kernel(rolled)])
+        assert render(results).count(note) == 1
+    assert note not in render(_checker(tmp_path, lean).check([_kernel(leaky)]))
 
 
 # --------------------------------------------------------------------------- expect_fail
