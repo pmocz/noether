@@ -24,10 +24,11 @@ class Diagnostic:
     line: int
     column: int
     message: str
+    kind: str = ""
 
     @property
     def is_sorry(self) -> bool:
-        return "declaration uses 'sorry'" in self.message
+        return self.kind == "hasSorry"
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,7 @@ def _parse_json_diagnostics(stdout: str) -> list[Diagnostic]:
                 line=int(pos.get("line", 0)),
                 column=int(pos.get("column", 0)),
                 message=str(obj.get("data", "")),
+                kind=str(obj.get("kind", "")),
             )
         )
     return out
