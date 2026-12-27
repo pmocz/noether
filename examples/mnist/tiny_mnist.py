@@ -18,7 +18,7 @@ digit with the lowest score. Proved here, for square images of any size:
 * so in each frequency's six features, three always sum to zero;
 * on an image with a blank border, as MNIST's have, the doubled image sums to zero.
 
-The first two hold for any ten templates, so for all weights. That matters because the real
+The first two hold for all weights. That matters because the real
 weights are powers such as `101**20`, which overflow int64 and wrap; Noether reads integers as
 exact, so it could not say what they are. Brightness does matter: the claim that it does not fails.
 
@@ -30,7 +30,7 @@ import jax.numpy as jnp
 from jax.lax import slice_in_dim
 
 import noether
-from noether import Custom, Homogeneous, Real, eq, lt, ne
+from noether import Custom, Homogeneous, Invariant, Real, eq, lt, ne
 from noether.spec.trace import opaque
 
 
@@ -50,44 +50,47 @@ def fields(X):
 
 SIDE = "n + 2"
 IMAGE = (SIDE, SIDE)
-TEMPLATE = {f"image{i}": IMAGE for i in range(6)}
+WEIGHTS = {f"image{i}": IMAGE for i in range(6)}
 
 
-def _claim(name, build, **kw):
-    """A claim that says `score(...)` and not the kernel's body."""
-    return Custom(name=name, build=lambda f, **args: build(opaque(f), **args), **kw)
+def _claim(build, **extra_args):
+    """A claim that says `tiny_mnist(...)` and not the kernel's body."""
+    return Custom(
+        name=build.__name__, build=lambda f, **args: build(opaque(f), **args), extra_args=extra_args
+    )
 
 
-def _same_digit(f, template, X, other, c):
-    # `c` scales the image; the digit with the lower score keeps it
-    return [ne(c, 0.0), lt(f(template, X), f(other, X))], lt(f(template, c * X), f(other, c * X))
+def negative(X):
+    return -X
 
 
-def _blank(f, template, X, b):
-    return eq(f(template, 0.0 * X + b), 0.0)
+def same_digit(f, W, X, W2, c):
+    """Scaling the image by `c` leaves the lower of two digits' scores the lower."""
+    return [ne(c, 0.0), lt(f(W, X), f(W2, X))], lt(f(W, c * X), f(W2, c * X))
 
 
-def _brightness(f, template, X, b):
-    return eq(f(template, X + b), f(template, X))
+def blank(f, W, X, b):
+    return eq(f(W, 0.0 * X + b), 0.0)
+
+
+def ignores_brightness(f, W, X, b):
+    return eq(f(W, X + b), f(W, X))
 
 
 @noether.prove(
     Homogeneous(degree=2, in_="X"),
-    _claim(
-        "same_digit",
-        _same_digit,
-        extra_args={"other": {k: Real[IMAGE] for k in TEMPLATE}, "c": Real[()]},
-    ),
-    _claim("blank", _blank, extra_args={"b": Real[()]}),
-    _claim("ignores_brightness", _brightness, extra_args={"b": Real[()]}),
-    shapes={"template": TEMPLATE, "X": IMAGE},
+    Invariant(under=negative, in_="X"),
+    _claim(same_digit, W2={k: Real[IMAGE] for k in WEIGHTS}, c=Real[()]),
+    _claim(blank, b=Real[()]),
+    _claim(ignores_brightness, b=Real[()]),
+    shapes={"W": WEIGHTS, "X": IMAGE},
     expect_fail=["ignores_brightness"],
 )
-def score(template, X):
+def tiny_mnist(W, X):
     """One digit's score; the classifier answers with the lowest of ten.
 
-    The FFT and the weights are linear, so together they are one fixed template per digit."""
-    return sum(jnp.sum(t * g) for t, g in zip(template.values(), fields(X)))
+    The FFT and the 57 weights are linear, so together they are fixed weights `W` per digit."""
+    return sum(jnp.sum(w * g) for w, g in zip(W.values(), fields(X)))
 
 
 @noether.prove(
@@ -119,13 +122,13 @@ def odd_features(X, cos, sin, r):
     return (a - b) + real, (a - b) - 0.5 * real - r * imag, (a - b) - 0.5 * real + r * imag
 
 
-def _border(f, X):
+def blank_border(f, X):
     n = X.shape[0]
     edges = [slice_in_dim(X, k, k + 1, axis=a) for a in (0, 1) for k in (0, n - 1)]
     return [eq(e, jnp.zeros(e.shape)) for e in edges], eq(f(X), 0.0)
 
 
-@noether.prove(_claim("blank_border", _border), shapes={"X": IMAGE})
+@noether.prove(_claim(blank_border), shapes={"X": IMAGE})
 def doubled(X):
     """The sum of the image that `X*d(d(X))` contains twice."""
     return jnp.sum(fields(X)[0])

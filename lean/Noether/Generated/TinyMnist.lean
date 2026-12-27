@@ -62,7 +62,7 @@ set_option maxRecDepth 8000
   let t17 : Tensor [(n + 2), (n + 2)] := (Tensor.cast1 (Tensor.append1 (Tensor.append1 t15 t10) t16) (p := (n + 2)))
   t17
 
-@[noether_simp] noncomputable def score {n : ℕ} (template__image0__ : Tensor [(n + 2), (n + 2)]) (template__image1__ : Tensor [(n + 2), (n + 2)]) (template__image2__ : Tensor [(n + 2), (n + 2)]) (template__image3__ : Tensor [(n + 2), (n + 2)]) (template__image4__ : Tensor [(n + 2), (n + 2)]) (template__image5__ : Tensor [(n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) : ℝ :=
+@[noether_simp] noncomputable def tiny_mnist {n : ℕ} (W__image0__ : Tensor [(n + 2), (n + 2)]) (W__image1__ : Tensor [(n + 2), (n + 2)]) (W__image2__ : Tensor [(n + 2), (n + 2)]) (W__image3__ : Tensor [(n + 2), (n + 2)]) (W__image4__ : Tensor [(n + 2), (n + 2)]) (W__image5__ : Tensor [(n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) : ℝ :=
   let t0 : Tensor [(n + 2), (n + 2)] := (gradient X)
   let t1 : Tensor [(n + 2), (n + 2)] := (gradient_alt2 X)
   let t2 : Tensor [(n + 2), (n + 2)] := (t1 - t0)
@@ -76,22 +76,22 @@ set_option maxRecDepth 8000
   let t10 : Tensor [(n + 2), (n + 2)] := (X * t5)
   let t11 : Tensor [(n + 2), (n + 2)] := (X * t4)
   let t12 : Tensor [(n + 2), (n + 2)] := (X * t6)
-  let t13 : Tensor [(n + 2), (n + 2)] := (template__image0__ * t7)
+  let t13 : Tensor [(n + 2), (n + 2)] := (W__image0__ * t7)
   let t14 : ℝ := (Tensor.sum t13)
   let t15 : ℝ := ((0 : ℝ) + t14)
-  let t16 : Tensor [(n + 2), (n + 2)] := (template__image1__ * t8)
+  let t16 : Tensor [(n + 2), (n + 2)] := (W__image1__ * t8)
   let t17 : ℝ := (Tensor.sum t16)
   let t18 : ℝ := (t15 + t17)
-  let t19 : Tensor [(n + 2), (n + 2)] := (template__image2__ * t9)
+  let t19 : Tensor [(n + 2), (n + 2)] := (W__image2__ * t9)
   let t20 : ℝ := (Tensor.sum t19)
   let t21 : ℝ := (t18 + t20)
-  let t22 : Tensor [(n + 2), (n + 2)] := (template__image3__ * t10)
+  let t22 : Tensor [(n + 2), (n + 2)] := (W__image3__ * t10)
   let t23 : ℝ := (Tensor.sum t22)
   let t24 : ℝ := (t21 + t23)
-  let t25 : Tensor [(n + 2), (n + 2)] := (template__image4__ * t11)
+  let t25 : Tensor [(n + 2), (n + 2)] := (W__image4__ * t11)
   let t26 : ℝ := (Tensor.sum t25)
   let t27 : ℝ := (t24 + t26)
-  let t28 : Tensor [(n + 2), (n + 2)] := (template__image5__ * t12)
+  let t28 : Tensor [(n + 2), (n + 2)] := (W__image5__ * t12)
   let t29 : ℝ := (Tensor.sum t28)
   let t30 : ℝ := (t27 + t29)
   t30
@@ -102,8 +102,8 @@ set_option maxRecDepth 8000
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
 -/
-theorem score_ignores_brightness {n : ℕ} (template_image0 : Tensor [(n + 2), (n + 2)]) (template_image1 : Tensor [(n + 2), (n + 2)]) (template_image2 : Tensor [(n + 2), (n + 2)]) (template_image3 : Tensor [(n + 2), (n + 2)]) (template_image4 : Tensor [(n + 2), (n + 2)]) (template_image5 : Tensor [(n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (b : ℝ) (hdom0 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
-    (score template_image0 template_image1 template_image2 template_image3 template_image4 template_image5 (X + (Tensor.replicate b))) = (score template_image0 template_image1 template_image2 template_image3 template_image4 template_image5 X) := by
+theorem tiny_mnist_ignores_brightness {n : ℕ} (W_image0 : Tensor [(n + 2), (n + 2)]) (W_image1 : Tensor [(n + 2), (n + 2)]) (W_image2 : Tensor [(n + 2), (n + 2)]) (W_image3 : Tensor [(n + 2), (n + 2)]) (W_image4 : Tensor [(n + 2), (n + 2)]) (W_image5 : Tensor [(n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (b : ℝ) (hdom0 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
+    (tiny_mnist W_image0 W_image1 W_image2 W_image3 W_image4 W_image5 (X + (Tensor.replicate b))) = (tiny_mnist W_image0 W_image1 W_image2 W_image3 W_image4 W_image5 X) := by
   noether_auto
 
 

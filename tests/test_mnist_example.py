@@ -52,7 +52,7 @@ def test_the_kernels_are_the_posted_code(example, templates, image):
         np.testing.assert_allclose(fields, second.reshape(6, 28, 28), atol=1e-15)
         posted = WEIGHTS @ features(image)
         ours = [
-            float(example.score({f"image{i}": jnp.asarray(t[i]) for i in range(6)}, jnp.asarray(image)))
+            float(example.tiny_mnist({f"image{i}": jnp.asarray(t[i]) for i in range(6)}, jnp.asarray(image)))
             for t in templates
         ]
     np.testing.assert_allclose(ours, posted, rtol=1e-9)
