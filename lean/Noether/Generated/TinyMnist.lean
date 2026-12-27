@@ -67,7 +67,7 @@ set_option maxRecDepth 8000
   let t1 : Tensor [(digits + 1)] := (Tensor.select condition x t0)
   t1
 
-@[noether_simp] noncomputable def tiny_mnist {digits n : ℕ} (W__image0__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (W__image1__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (W__image2__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (W__image3__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (W__image4__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (W__image5__ : Tensor [(digits + 1), (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) : ℝ :=
+@[noether_simp] noncomputable def tiny_mnist {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F__image0__ : Tensor [k, (n + 2), (n + 2)]) (F__image1__ : Tensor [k, (n + 2), (n + 2)]) (F__image2__ : Tensor [k, (n + 2), (n + 2)]) (F__image3__ : Tensor [k, (n + 2), (n + 2)]) (F__image4__ : Tensor [k, (n + 2), (n + 2)]) (F__image5__ : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) : ℝ :=
   let t0 : Tensor [(n + 2), (n + 2)] := (gradient X)
   let t1 : Tensor [(n + 2), (n + 2)] := (gradient_alt2 X)
   let t2 : Tensor [(n + 2), (n + 2)] := (t1 - t0)
@@ -81,47 +81,48 @@ set_option maxRecDepth 8000
   let t10 : Tensor [(n + 2), (n + 2)] := (X * t5)
   let t11 : Tensor [(n + 2), (n + 2)] := (X * t4)
   let t12 : Tensor [(n + 2), (n + 2)] := (X * t6)
-  let t13 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t7)
-  let t14 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image0__ * t13)
-  let t15 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t14)
-  let t16 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t15)
-  let t17 : Tensor [(digits + 1)] := ((Tensor.replicate (0 : ℝ)) + t16)
-  let t18 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t8)
-  let t19 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image1__ * t18)
-  let t20 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t19)
-  let t21 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t20)
-  let t22 : Tensor [(digits + 1)] := (t17 + t21)
-  let t23 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t9)
-  let t24 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image2__ * t23)
-  let t25 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t24)
-  let t26 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t25)
-  let t27 : Tensor [(digits + 1)] := (t22 + t26)
-  let t28 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t10)
-  let t29 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image3__ * t28)
-  let t30 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t29)
-  let t31 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t30)
-  let t32 : Tensor [(digits + 1)] := (t27 + t31)
-  let t33 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t11)
-  let t34 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image4__ * t33)
-  let t35 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t34)
-  let t36 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t35)
-  let t37 : Tensor [(digits + 1)] := (t32 + t36)
-  let t38 : Tensor [(digits + 1), (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 (digits + 1) t12)
-  let t39 : Tensor [(digits + 1), (n + 2), (n + 2)] := (W__image5__ * t38)
-  let t40 : Tensor [(digits + 1), (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t39)
-  let t41 : Tensor [(digits + 1)] := (Tensor.sumAxis ⟨1, by simp⟩ t40)
-  let t42 : Tensor [(digits + 1)] := (t37 + t41)
-  let t43 : Tensor [(digits + 1)] := (Tensor.iota : Tensor [(digits + 1)])
-  let t44 : Tensor [(digits + 1)] := ((Tensor.replicate (1 : ℝ)) * t43)
-  let t45 : Tensor [(digits + 1)] := ((Tensor.replicate (0 : ℝ)) + t44)
-  let t46 : ℝ := (Tensor.minimum t42)
-  let t47 : Mask [(digits + 1)] := (Tensor.cmp₂ (· ≤ ·) t42 (Tensor.replicate t46))
-  let t48 : ℝ := (((digits + 1) : ℕ) : ℝ)
-  let t49 : ℝ := t48
-  let t50 : ℝ := ((1 : ℝ) * t49)
-  let t51 : Tensor [(digits + 1)] := (_where_3 t47 t45 t50)
-  let t52 : ℝ := (Tensor.minimum t51)
-  t52
+  let t13 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t7)
+  let t14 : Tensor [k, (n + 2), (n + 2)] := (F__image0__ * t13)
+  let t15 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t14)
+  let t16 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t15)
+  let t17 : Tensor [k] := ((Tensor.replicate (0 : ℝ)) + t16)
+  let t18 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t8)
+  let t19 : Tensor [k, (n + 2), (n + 2)] := (F__image1__ * t18)
+  let t20 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t19)
+  let t21 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t20)
+  let t22 : Tensor [k] := (t17 + t21)
+  let t23 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t9)
+  let t24 : Tensor [k, (n + 2), (n + 2)] := (F__image2__ * t23)
+  let t25 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t24)
+  let t26 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t25)
+  let t27 : Tensor [k] := (t22 + t26)
+  let t28 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t10)
+  let t29 : Tensor [k, (n + 2), (n + 2)] := (F__image3__ * t28)
+  let t30 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t29)
+  let t31 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t30)
+  let t32 : Tensor [k] := (t27 + t31)
+  let t33 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t11)
+  let t34 : Tensor [k, (n + 2), (n + 2)] := (F__image4__ * t33)
+  let t35 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t34)
+  let t36 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t35)
+  let t37 : Tensor [k] := (t32 + t36)
+  let t38 : Tensor [k, (n + 2), (n + 2)] := (Tensor.broadcastAxis 0 k t12)
+  let t39 : Tensor [k, (n + 2), (n + 2)] := (F__image5__ * t38)
+  let t40 : Tensor [k, (n + 2)] := (Tensor.sumAxis ⟨2, by simp⟩ t39)
+  let t41 : Tensor [k] := (Tensor.sumAxis ⟨1, by simp⟩ t40)
+  let t42 : Tensor [k] := (t37 + t41)
+  let t43 : Tensor [(digits + 1)] := (Tensor.matvec A t42)
+  let t44 : Tensor [(digits + 1)] := (Tensor.iota : Tensor [(digits + 1)])
+  let t45 : Tensor [(digits + 1)] := ((Tensor.replicate (1 : ℝ)) * t44)
+  let t46 : Tensor [(digits + 1)] := ((Tensor.replicate (0 : ℝ)) + t45)
+  let t47 : ℝ := (Tensor.minimum t43)
+  let t48 : Mask [(digits + 1)] := (Tensor.cmp₂ (· ≤ ·) t43 (Tensor.replicate t47))
+  let t49 : ℝ := (((digits + 1) : ℕ) : ℝ)
+  let t50 : ℝ := t49
+  let t51 : ℝ := ((1 : ℝ) * t50)
+  let t52 : Tensor [(digits + 1)] := (_where_3 t48 t46 t51)
+  let t53 : ℝ := (Tensor.minimum t52)
+  t53
 
 /-- `ignores_brightness`
     Source: examples/mnist/tiny_mnist.py
@@ -129,8 +130,8 @@ set_option maxRecDepth 8000
     Side condition: div: denominator is nonzero
     Side condition: div: denominator is nonzero
 -/
-theorem tiny_mnist_ignores_brightness {digits n : ℕ} (W_image0 : Tensor [(digits + 1), (n + 2), (n + 2)]) (W_image1 : Tensor [(digits + 1), (n + 2), (n + 2)]) (W_image2 : Tensor [(digits + 1), (n + 2), (n + 2)]) (W_image3 : Tensor [(digits + 1), (n + 2), (n + 2)]) (W_image4 : Tensor [(digits + 1), (n + 2), (n + 2)]) (W_image5 : Tensor [(digits + 1), (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (b : ℝ) (hdom0 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
-    (tiny_mnist W_image0 W_image1 W_image2 W_image3 W_image4 W_image5 (X + (Tensor.replicate b))) = (tiny_mnist W_image0 W_image1 W_image2 W_image3 W_image4 W_image5 X) := by
+theorem tiny_mnist_ignores_brightness {digits k n : ℕ} (A : Tensor [(digits + 1), k]) (F_image0 : Tensor [k, (n + 2), (n + 2)]) (F_image1 : Tensor [k, (n + 2), (n + 2)]) (F_image2 : Tensor [k, (n + 2), (n + 2)]) (F_image3 : Tensor [k, (n + 2), (n + 2)]) (F_image4 : Tensor [k, (n + 2), (n + 2)]) (F_image5 : Tensor [k, (n + 2), (n + 2)]) (X : Tensor [(n + 2), (n + 2)]) (b : ℝ) (hdom0 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [(n + 2), n]) i ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (1 : ℝ)) : Tensor [n, (n + 2)]) i ≠ 0) :
+    (tiny_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 (X + (Tensor.replicate b))) = (tiny_mnist A F_image0 F_image1 F_image2 F_image3 F_image4 F_image5 X) := by
   noether_auto
 
 

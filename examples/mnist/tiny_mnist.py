@@ -18,9 +18,10 @@ digit with the lowest score. Proved here, for square images of any size and any 
 * so in each frequency's six features, three always sum to zero;
 * on an image with a blank border, as MNIST's have, the doubled image sums to zero.
 
-The first two hold for all weights. That matters because the real weights are powers such as
-`101**20`, which overflow int64 and wrap; Noether reads integers as exact, so it could not say
-what they are. Brightness does matter: the claim that it does not fails.
+The first two hold for all weights `A`, and for any linear transform `F` in place of the FFT. That
+matters because the real weights are powers such as `101**20`, which overflow int64 and wrap;
+Noether reads integers as exact, so it could not say what they are. Brightness does matter: the
+claim that it does not fails.
 
 The last two make 12 of the 57 features redundant on MNIST-like images. That count, and that these
 kernels compute what the code above does, are checked numerically in `tests/test_mnist_example.py`.
@@ -48,9 +49,13 @@ def fields(X):
     return tuple(X * s for s in second)
 
 
-def dot(w, image):
-    """`einsum("kij,ij->k", w, image)`: each digit's weights against the image."""
-    return jnp.sum(w * jnp.broadcast_to(image, w.shape), axis=(1, 2))
+def fft(F, images):
+    """`irfftn(images).T[:,:3].flat[:57]`, or any linear map of the six images to `k` features.
+
+    `F` holds it as a matrix: for each image, the weight of every pixel in every feature."""
+    return sum(
+        jnp.sum(f * jnp.broadcast_to(g, f.shape), axis=(1, 2)) for f, g in zip(F.values(), images)
+    )
 
 
 def argmin(scores):
@@ -61,7 +66,7 @@ def argmin(scores):
 
 SIDE = "n + 2"
 IMAGE = (SIDE, SIDE)
-WEIGHTS = {f"image{i}": ("digits + 1", *IMAGE) for i in range(6)}
+TRANSFORM = {f"image{i}": ("k", *IMAGE) for i in range(6)}
 
 
 def _claim(build, **extra_args):
@@ -75,13 +80,13 @@ def negative(X):
     return -X
 
 
-def blank_is_0(f, W, X, b):
+def blank_is_0(f, A, F, X, b):
     """Every score of a blank image is zero, whatever its brightness, and the first one wins."""
-    return eq(f(W, 0.0 * X + b), 0.0)
+    return eq(f(A, F, 0.0 * X + b), 0.0)
 
 
-def ignores_brightness(f, W, X, b):
-    return eq(f(W, X + b), f(W, X))
+def ignores_brightness(f, A, F, X, b):
+    return eq(f(A, F, X + b), f(A, F, X))
 
 
 @noether.prove(
@@ -89,15 +94,14 @@ def ignores_brightness(f, W, X, b):
     Invariant(under=negative, in_="X"),
     _claim(blank_is_0, b=Real[()]),
     _claim(ignores_brightness, b=Real[()]),
-    shapes={"W": WEIGHTS, "X": IMAGE},
+    shapes={"A": ("digits + 1", "k"), "F": TRANSFORM, "X": IMAGE},
     expect_fail=["ignores_brightness"],
 )
-def tiny_mnist(W, X):
-    """The digit the classifier answers.
+def tiny_mnist(A, F, X):
+    """The digit the classifier answers, with its line above in the same order.
 
-    The FFT and the 57 weights are linear, so together they are one weight per digit for each
-    pixel of the six images."""
-    return argmin(sum(dot(w, g) for w, g in zip(W.values(), fields(X))))
+    `A` is the weights, `[*b"+0GZe1h..."]**c_[11:21]`, and `F` the FFT."""
+    return argmin(A @ fft(F, fields(X)))
 
 
 @noether.prove(

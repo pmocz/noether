@@ -32,12 +32,11 @@ def example():
 
 
 @pytest.fixture(scope="module")
-def weights():
-    """The example's `W` for the posted weights: weights and FFT, applied to one pixel at a time."""
+def fft():
+    """The example's `F`: the posted transform, applied to one pixel of one image at a time."""
     pixels = np.eye(6 * 28 * 28).reshape(-1, 3, 2, 28, 28)
-    waves = np.stack([transform(p) for p in pixels], axis=1)
-    per_digit = (WEIGHTS @ waves).reshape(10, 6, 28, 28)
-    return {f"image{i}": per_digit[:, i] for i in range(6)}
+    matrix = np.stack([transform(p) for p in pixels], axis=1).reshape(57, 6, 28, 28)
+    return {f"image{i}": matrix[:, i] for i in range(6)}
 
 
 @pytest.fixture(scope="module")
@@ -55,12 +54,14 @@ def posted(X):
     return np.argmin(WEIGHTS @ features(X))
 
 
-def test_the_kernel_answers_as_the_posted_code_does(example, weights, images):
+def test_the_kernel_answers_as_the_posted_code_does(example, fft, images):
     with jax.enable_x64(True):
-        W = {k: jnp.asarray(w) for k, w in weights.items()}
-        ours = [int(example.tiny_mnist(W, jnp.asarray(X))) for X in images]
+        A, F = jnp.asarray(WEIGHTS, dtype=float), {k: jnp.asarray(f) for k, f in fft.items()}
+        ours = [int(example.tiny_mnist(A, F, jnp.asarray(X))) for X in images]
+        ours_57 = example.fft(F, example.fields(jnp.asarray(images[0])))
         fields = np.stack(example.fields(jnp.asarray(images[0])))
     assert ours == [posted(X) for X in images]
+    np.testing.assert_allclose(ours_57, features(images[0]), atol=1e-14)
     assert len(set(ours)) > 3  # the images do not all get one digit
     second = images[0] * np.gradient(np.gradient(images[0]))
     np.testing.assert_allclose(fields, second.reshape(6, 28, 28), atol=1e-15)
