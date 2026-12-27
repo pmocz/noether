@@ -64,7 +64,30 @@ cells; its error counts the other 25.
 `les_step` gives the same errors as the plain midpoint rule to within 0.001, so the guarantee on
 the time step is close to free here.
 
-**The theorem, exercised.** 1000 runs per seed with random weights over four decades and time
+## What it looks like
+
+![Animation: DNS against Smagorinsky and the certified closure](figures/les_vs_dns.gif)
+
+Seed 3, whose certified closure has the median error of the five, on the unseen flow where that
+closure has its median error. Smagorinsky rings next to shocks; the certified closure mostly
+does not. Both smear a shock over a cell or two, as 64 cells must.
+
+![Velocity at three times, at the training Reynolds number and ten times it](figures/les_vs_dns.png)
+
+Over all 32 flows both closures follow the energy decay. The spectrum separates them:
+Smagorinsky loses energy at the smallest resolved scales, and without a closure it piles up there.
+
+![Energy decay, spectrum and error over 32 flows](figures/les_statistics.png)
+
+![Velocity in space and time, and its difference from DNS](figures/les_space_time.png)
+
+The figures' DNS uses 4096 cells, or 16384 at ten times the velocity, where shocks are too thin
+for the table's 2048. That does not affect the table: averaged to 64 cells, the 2048-cell
+reference differed from a converged run by 0.03% on average and 0.5% at most, on six flows.
+
+## The theorem, exercised
+
+1000 runs per seed with random weights over four decades and time
 steps far past any CFL limit: energy never rose by more than 2e-16 of itself in a step, and
 momentum stayed within 3e-14 of zero. Forward Euler gained energy or blew up in about 80% of them.
 
@@ -86,4 +109,5 @@ momentum stayed within 3e-14 of zero. Forward Euler gained energy or blew up in 
 noether check examples/turbulence
 for seed in 0 1 2 3 4; do python examples/turbulence/_run_burgers_les.py $seed; done   # ~3 min each
 python examples/turbulence/_run_burgers_les.py summary
+python examples/turbulence/_plot_burgers_les.py   # figures, ~2 min
 ```
