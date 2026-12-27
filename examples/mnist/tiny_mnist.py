@@ -117,15 +117,21 @@ def photo_negative(X):
     return 1.0 - X
 
 
+def ignores_sign(f, A, F, X):
+    return eq(f(A, F, sign_flip(X)), f(A, F, X))
+
+
 @noether.prove(
     Homogeneous(degree=0, in_="X", scale="positive"),
     Invariant(under=photo_negative, in_="X"),
+    _claim(ignores_sign),
     _claim(ignores_brightness, b=Real[()]),
     shapes={"A": ("digits + 1", "k"), "F": TRANSFORM, "X": IMAGE},
 )
 def centered_mnist(A, F, X):
     """Not the posted classifier, but it with the image's mean taken away first: `X-X.mean()` in
-    place of the first `X`. Brightness does not matter then, nor the photo negative `1 - X`."""
+    place of the first `X`. Brightness does not matter then, nor the photo negative `1 - X`, and
+    contrast and sign still do not."""
     return argmin(A @ fft(F, centered_fields(X)))
 
 
