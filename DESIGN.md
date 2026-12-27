@@ -2,7 +2,9 @@
 
 **Prove mathematical properties of JAX code, via Lean 4 + Mathlib.**
 
-Status: design. Nothing implemented yet.
+Status: implemented; a working prototype (`pip install noether-jax`). This document gives the
+reasoning behind the design and says where the code stops short of it. `README.md` is the user
+guide.
 
 ---
 
@@ -18,20 +20,18 @@ Noether turns the belief into a theorem:
 ```python
 import jax.numpy as jnp
 import noether as nth
-from noether import numpy as nnp, Real
 
 
-@nth.prove(nth.Conserves(nth.sum, of="u"))
-def fv_step(u: Real["n"], lam: Real[()]) -> Real["n"]:
+@nth.prove(nth.Conserves(nth.sum, of="u"), shapes={"u": "n", "lam": ()})
+def fv_step(u, lam):
     F = 0.5 * u**2
-    return u - lam * (F - nnp.roll(F, 1))
+    return u - lam * (F - jnp.roll(F, 1))
 ```
 
 ```
 $ noether check
 fv_step
-  ✓ conserves ∑u        (for all n, for all u : Fin n → ℝ, for all lam : ℝ)   auto, 1.4s
-1 proved, 0 admitted, 0 failed.
+  ✓ conserves sum(u)  (∀ n)
 ```
 
 The checkmark means Lean verified, for **every** array length and **every** input,
@@ -44,7 +44,8 @@ property library is organized along the same axis: symmetries in, invariants out
 
 ### Non-goals
 
-- Not a floating-point verifier. See §2.
+- Not a full floating-point verifier. Theorems are about ℝ unless a claim opts into the
+  rounding model (§2.1), which leaves out overflow, NaN and compiler contraction.
 - Not an autoformalizer. Noether translates code mechanically; it does not
   invent statements or search for proofs beyond a fixed tactic set.
 - Not a general JAX compiler. Unsupported primitives are a hard error, never a
@@ -57,7 +58,7 @@ property library is organized along the same axis: symmetries in, invariants out
 **Noether proves theorems about the real-arithmetic idealization of your code.**
 Every `f32`/`f64` becomes an `ℝ`. This is a deliberate modeling choice, and it is
 the single most important thing a user must understand. Concretely, Noether's
-theorems are silent about:
+theorems over ℝ are silent about:
 
 | Assumption | What it hides |
 |---|---|
@@ -125,19 +126,34 @@ What the three kinds of claim become:
   per binding proves each step, with `mir.shift` restating an argument against the original's
   own shift. When nothing matches, the scheme is lopsided at that binding, and the proof ends in
   `fail` naming it, so Lean reports the failure.
-- **Equivariance** keeps its equation. The proof unfolds both sides, pushes the symmetry through
-  `fl` and the shifts (`rev_fl`, `rev_roll`), and normalizes every rounded argument with
-  `ring_nf`. Two roundings of the same real are the same float, so it succeeds exactly when the
+- **Equivariance** of a single field keeps its equation. The proof unfolds both sides, pushes the
+  symmetry through `fl` and the shifts (`rev_fl`, `rev_roll`), and normalizes every rounded
+  argument with `ring_nf`. Two roundings of the same real are the same float, so it succeeds exactly when the
   program rounds the same reals in the same nesting on the mirrored data.
 
+### 2.2 Error bounds (`ErrorBound`)
+
+`ErrorBound()` bounds the gap between the two semantics entry by entry:
+`|k_fl(x)[i] - k(x)[i]| ≤ k_fl_err(x)[i]`, for every format and every input. `k_fl_err` is a
+running error bound emitted beside the kernel: the float computation again, each inexact value
+followed by a radius. The proof is one lemma of `Noether/Float/Error.lean` per binding, so it
+needs no search and grows with the kernel. A denominator the two runs may disagree on must stay
+further from zero than its radius; that becomes the hypothesis `k_fl_safe`. It covers a single
+step built from arithmetic, `sqrt`, selection and operations that move entries. Loops, and
+functions with no correctly rounded model applied to an inexact value, are hard errors.
+`noether.error_bound(kernel, fmt=...)` evaluates the bound at actual inputs.
+
+### 2.3 The primitive model and the ledger
+
 Beyond the ℝ idealization there is a second trusted layer: **the primitive
-model**. Noether asserts, without proof, that `Noether.Ops.mul` means what
-`lax.mul_p` means. §12 describes the differential testing that keeps that layer
+model**. Noether asserts, without proof, that the Lean term it writes for `mul`
+means what `lax.mul_p` means. §12 describes the differential testing that keeps that layer
 honest, but it remains trusted code, not verified code.
 
-Every run emits a **trust ledger** (`noether status`) listing: admitted
-theorems, `sorry`s, side conditions discharged by assumption, and primitives
-whose model is untested. Nothing is hidden behind a green checkmark.
+`noether status` and `noether check --ledger` print a **trust ledger**: admitted theorems,
+unproved obligations, declared failures, domain conditions assumed as hypotheses, results proved
+only at fixed shapes, theorems that may be vacuous, and (`status` only) operations whose NumPy or
+Lean model has no differential test.
 
 ---
 
@@ -145,45 +161,59 @@ whose model is untested. Nothing is hidden behind a green checkmark.
 
 ### 3.1 Two layers
 
-**Layer 1 — named properties.** Covers the common cases, reads like intent:
+**Layer 1: named properties.** Covers the common cases and reads like intent:
 
 ```python
 @nth.prove(
     nth.Conserves(nth.sum, of="u"),
-    nth.Equivariant(under=nnp.roll, in_="u"),
-    nth.Positive(given=nth.Positive("u")),
-    assume=[lambda u, lam: lam > 0],
+    nth.Equivariant(under=nth.shift(1), in_="u"),
+    assume=[lambda lam: nth.gt(lam, 0.0)],
+    shapes={"u": "n", "lam": ()},
 )
-def fv_step(u: Real["n"], lam: Real[()]) -> Real["n"]: ...
+def fv_step(u, lam): ...
 ```
 
-**Layer 2 — explicit theorem.** For anything the library doesn't name:
+`prove(fn, ..., shapes=...)` does the same to a function that already exists, leaving it
+untouched. Shapes may also be given as `Real["n"]` annotations.
+
+**Layer 2: `Custom`.** For anything the library doesn't name:
 
 ```python
-@nth.theorem
-def flux_bounded(u: Real["n"], lam: Real[()]):
-    nth.assume(lam > 0)
+def flux_bounded(fv_step, u, lam):
     out = fv_step(u, lam)
-    return nth.forall_idx(lambda i: nth.le(out[i], nth.max(u)))
+    return nth.forall_idx(out, lambda i: nth.le(nth.at(out, i), jnp.max(u)))
+
+
+nth.Custom(build=flux_bounded, name="flux_bounded")  # passed to prove() like any property
 ```
 
-The body is traced. Value-level expressions (`fv_step(u, lam)`, `nth.max(u)`)
-go through JAX and become IR. Only the propositional skeleton —
-`nth.eq/le/lt/and_/implies/forall_idx/exists_idx` — is Noether's own AST. That
-factoring matters: users write ordinary JAX for the math and touch a
-five-symbol DSL only for the logic.
+`build` receives the kernel and its arguments and returns a proposition, or
+`(hypotheses, conclusion)`. The body is traced. Value-level expressions (`fv_step(u, lam)`,
+`jnp.max(u)`) go through JAX and become IR. Only the propositional skeleton is Noether's own
+AST: the comparisons `eq/ne/le/lt/ge/gt`, the connectives `and_/or_/not_/implies`,
+`forall_idx`, and `has_deriv` for a derivative. Users write ordinary JAX for the math and use
+the small DSL only for the logic. There is no existential quantifier.
+
+`@nth.theorem(fv_step, "flux_bounded")` on the same function is the decorator form. It adds the
+claim to a kernel already under `prove`, with that kernel's shapes and assumptions, or registers
+the kernel itself when given `shapes=`.
+
+`numpy=True` accepts a kernel written with NumPy (`noether/numpy_code.py`), and a parameter may
+be any JAX PyTree, `equinox.Module` included. `noether.unrolled` replays fixed-shape array code
+as a program over scalars, for patches the tensor lemmas do not reach.
 
 ### 3.2 Shape polymorphism
 
-`Real["n"]` triggers `jax.export.symbolic_shape("n")`, so the emitted theorem is
-`∀ (n : ℕ), ...`. `Real[128]` proves it only at 128 and says so in the report.
-Verified working on JAX 0.6.0. Shape *arithmetic* (`Real["2*n+1"]`) is supported
-by the symbolic-dim algebra and lowers to Lean naturals.
+`"n"` in `shapes=`, or `Real["n"]`, becomes a JAX symbolic dimension, so the emitted theorem is
+`∀ (n : ℕ), ...`. `128` proves it only at 128 and the report says so. Shape *arithmetic*
+(`"n+1"`) is parsed by `noether/ir/shapes.py` and lowers to Lean naturals, over `+ - * ^`.
+`jnp.roll` is recovered only along an axis whose size is a plain variable or an integer, not
+one of size `2*n+1`.
 
 ### 3.3 The property library
 
-Each entry is a combinator that expands to a Layer-2 spec, so the library is
-just a lookup table — users can add their own.
+Each entry is a `Property` subclass that expands a kernel into one or more obligations. Users
+can subclass it, or use `Custom`.
 
 | Property | Statement |
 |---|---|
@@ -209,6 +239,10 @@ just a lookup table — users can add their own.
 | `SummationByParts(adjoint=g)` | `⟨f u, v⟩ = -⟨u, g v⟩` |
 | `CorrectDerivative(of=g, wrt=x)` | `HasDerivAt g (f x) x` |
 | `ThermoConsistent`, `Accurate` | an EoS's Maxwell relations; a stencil's order |
+| `AdjointCorrect(wrt=x, against=g)` | `⟨J v, w⟩ = ⟨v, Jᵀ w⟩`, for a hand-written `custom_vjp` |
+| `RematEquivalent(to=g, wrt=x)` | `f = g`, and their pullbacks agree |
+| `Equivalent(to=g)` | `f(x) = g(x)`; `Noether/Transfer.lean` carries `g`'s theorems over |
+| `Rounded(prop)`, `ErrorBound()` | claims about the float semantics, §2.1 and §2.2 |
 
 Planned: `Commutes(g)` (`f∘g = g∘f`), `Symmetric` (`f(x)ᵀ = f(x)`), `Exact(on=polynomials(k))`
 (reproduces degree ≤ k exactly). A one-step invariant `P(x) → P(f x)` of a scan carry is a
@@ -246,17 +280,16 @@ kernel is: with no `let`s to walk forward, it applies the specs backwards, one p
   decorated Python fn
         │  jax.make_jaxpr, symbolic shapes
         ▼
-     jaxpr  ──────────► [re-idiomatization pass]        §6
-        │                recover roll / diff / mean
+     jaxpr
+        │  lowering, which recovers roll / mean          §6
         ▼
-   Noether IR          typed, shape-checked, pure       §5
-        │  simplify: DCE, let-inline, const-fold
+   Noether IR          typed, pure                       §5
         ├──────────────► numpy reference interpreter ──► differential test vs JAX  §12
         ▼
   Lean 4 terms + theorem statements                     §8
         │  write Generated/*.lean
         ▼
-     lake build  ──► parse diagnostics ──► report + cache   §10
+ lake env lean --json ──► parse diagnostics ──► report + cache   §10
 ```
 
 ---
@@ -270,11 +303,16 @@ pattern-match on. The IR is the contract between a churning frontend and a
 stable backend.
 
 ```python
-# noether/ir/core.py
-Shape = tuple[Dim, ...]  # Dim = int | SymDim
-Dtype = Real | Int | Bool
+# noether/ir/core.py, abridged
+Shape = tuple[Dim, ...]  # Dim = int | DimExpr
+Expr = Var | Lit | Const | Prim | Tup | Proj | Call | Scan | While | Root
 
-Expr = Var | Lit | Prim | Let | Lam | Scan | Cond | Tuple | Proj
+
+@dataclass(frozen=True)
+class Type:
+    dtype: str  # "real" | "int" | "bool" | "tuple"
+    shape: Shape
+    elts: tuple[Type, ...]  # component types, for a tuple
 
 
 @dataclass(frozen=True)
@@ -282,21 +320,42 @@ class Prim:
     op: str  # canonical name, not a jax primitive name
     args: tuple[Expr, ...]
     params: Mapping[str, Any]  # static: axis, limits, ...
-    ty: Type  # shape + dtype, always populated
+    ty: Type
+
+
+@dataclass(frozen=True)
+class Func:  # a named let-chain; one Lean definition
+    name: str
+    params: tuple[Var, ...]
+    body: tuple[Binding, ...]
+    result: Expr
 ```
 
-Properties held by construction:
+Its properties:
 - **Total.** Every op is defined on all inputs; partiality becomes a side
   condition (§9.3), never a trap representation.
-- **Shape-checked.** Every node carries its type; a `check()` pass validates the
-  whole tree. Emission never has to guess a shape.
-- **Closed under the ops in the registry**, which is explicit and small. An
-  unregistered primitive raises `UnsupportedPrimitive` naming the op, the source
-  line, and the nearest supported alternative.
+- **Typed.** Every node carries its type, computed by its operation's shape rule as it is
+  built, so emission never has to guess a shape. There is no separate checking pass.
+- **Closed under the ops in the registry** (`noether/ir/registry.py`), which is explicit and
+  small. Each row puts an op's shape rule, NumPy implementation and Lean rendering side by
+  side. An unregistered primitive raises `UnsupportedPrimitive`, with a hint where there is one.
 
-`pjit`/`closed_call` sub-jaxprs become **separate Lean definitions**, not
-inlined. This is a proof-engineering decision: it keeps generated Lean readable
-and lets a lemma about a helper be reused by every caller.
+Integer scalars are modelled as reals, which is exact for `+ - *`; integer division and bitwise
+operations are refused. `lax.cond` has no lowering; `jnp.where` does.
+
+A sub-jaxpr with one result becomes a **separate Lean definition**, not inlined. This is a
+proof-engineering decision: it keeps generated Lean readable and lets a lemma about a helper be
+reused by every caller. A call with several results is inlined.
+
+Definitions are merged by name, so within a kernel's module a name stands for one definition, by
+content. JAX gives `jnp.gradient(u, axis=0)` and `jnp.gradient(u, axis=1)` one name, and two
+loops in a kernel both have a `<kernel>_body`; the second becomes `gradient_alt2`. Sharing the
+name would show Lean the wrong program, and let it prove false claims.
+
+A call to another `@prove`d kernel goes further. The caller imports that kernel's proved
+theorems and sees its definition as irreducible, so the proof can use only what the callee was
+proved to satisfy. A callee with a partial operation inside is unfolded instead, because its
+theorems carry domain hypotheses the caller cannot state.
 
 ---
 
@@ -312,33 +371,30 @@ e:f32[n] = pjit[name=_roll_static jaxpr={
 ```
 
 Lowering that literally yields a Lean statement about a concatenation of two
-slices whose lengths are `mod(-1,n)` and `n - mod(-1,n)`. It is *true*, and it is
+slices whose lengths are `n - mod(-1,n)` and `mod(-1,n)`. It is *true*, and it is
 hopeless: the telescoping argument is buried under symbolic modular index
 arithmetic, and `noether_auto` will never find it. **Faithful lowering is not
 sufficient; the IR must recover the idiom the author wrote.** Two mechanisms:
 
-### 6.1 `noether.numpy` — structure-preserving shims (primary)
+### 6.1 Structural recovery (the default)
 
-`nnp.roll`, `nnp.diff`, `nnp.mean`, `nnp.softmax` are real `jax.core.Primitive`s
-whose impl/abstract-eval/JVP/transpose/batching rules defer to the `jnp`
-version. Code still runs, jits, and differentiates identically — but the jaxpr
-contains a single `noether_roll[shift=1, axis=0]` node, which lowers to
-`Tensor.roll` and hits `sum_roll` directly.
+For unmodified `jnp` code, the lowering recognises what JAX leaves behind and rebuilds the
+operation the author wrote. `noether/ir/idiom.py` matches the slice/slice/concatenate above and
+returns the shift, and `sum(x) / n` becomes `mean x`, which avoids an `n ≠ 0` side condition.
+The roll matcher checks the whole structure, not the name JAX gives the sub-jaxpr, and §12.1
+tests the recovered IR against JAX. A wrong match would change the program's meaning, so anything
+that does not match exactly is left alone. This is what lets Noether check existing code without
+editing it, and most examples rely on it.
 
-Cost to the user: one import swap on the ops that matter. Benefit: proofs go
-through. This is the recommended path and what the examples use.
+Each recovery is recorded in `Func.idioms`, and the report prints it as a note under the kernel.
 
-### 6.2 Peephole re-idiomatization (fallback)
+### 6.2 `noether.numpy`: structure-preserving shims (optional)
 
-For unmodified `jnp` code, a pattern-matching pass over the IR recognizes known
-lowerings — the slice/slice/concatenate above, `sum(x)/n → mean`,
-`x[1:] - x[:-1] → diff` — and lifts them back to atomic ops. Best-effort, and
-the report says exactly what was lifted:
-
-```
-fv_step: lifted 1 idiom (slice;slice;concatenate → roll @ line 12)
-         hint: `from noether import numpy as nnp` makes this exact
-```
+`nnp.roll`, `nnp.diff`, `nnp.mean` and `nnp.pad` are real JAX primitives whose evaluation,
+differentiation and batching rules defer to the `jnp` version. Code still runs, jits and
+differentiates identically, but the jaxpr contains a single `noether_roll[shift=1, axis=0]`
+node, which lowers to `Tensor.roll` and hits `sum_roll` directly. They are needed where JAX
+cannot trace at a symbolic size at all: `jnp.pad(mode="wrap")` is one.
 
 Both paths converge on the same IR, so §8 onward is unaffected.
 
@@ -355,7 +411,7 @@ def Idx : List ℕ → Type
 
 instance : (s : List ℕ) → Fintype (Idx s)   -- by structural recursion
 
-def Tensor (s : List ℕ) : Type := Idx s → ℝ
+abbrev Tensor (s : List ℕ) : Type := Idx s → ℝ
 
 def Tensor.sum (t : Tensor s) : ℝ := ∑ i : Idx s, t i
 def Tensor.map₂ (f : ℝ → ℝ → ℝ) (a b : Tensor s) : Tensor s := fun i => f (a i) (b i)
@@ -371,77 +427,75 @@ Why this and not `Matrix`, `List ℝ`, or `Vector`:
   emitter bugs, not user-facing.
 - No dependent-length `List` misery, no `Option` from indexing.
 
-Cost: `Tensor` is noncomputable-ish for `#eval`. §12.2 addresses that with a
-parallel `Float` model used only for testing.
+Cost: `Tensor` cannot be evaluated, since `ℝ` is noncomputable. §12.2 tests the definitions by
+proving equations about literal inputs instead.
 
 ### 7.1 The lemma that does the work
 
 ```lean
-def Tensor.roll (t : Tensor [n]) (k : ℤ) : Tensor [n] := fun i => t (rollIdx n k i)
-
-theorem Tensor.sum_roll (t : Tensor [n]) (k : ℤ) : (t.roll k).sum = t.sum
+theorem sum_roll (t : Tensor [n]) (k : ℤ) : (t.roll k).sum = t.sum := by
+  rw [roll_eq_comp, sum, sum]; exact Equiv.sum_comp _ t
 ```
 
-`rollIdx n k` is a bijection `Fin n ≃ Fin n` (cyclic shift, via `ZMod n`), so
-this is `Equiv.sum_comp`. One line. And it is the entire mathematical content of
-"the fluxes telescope on a periodic grid."
+`rollPerm n k` is the cyclic shift as a permutation of `Fin n` (via `ZMod n`), and `roll` is
+composition with it, so this is `Equiv.sum_comp`. And it is the entire mathematical content of
+"the fluxes telescope on a periodic grid." `roll0` to `roll3` shift one of the first four axes of
+a higher-rank tensor, each with its own `sum_roll` lemma.
 
-Support lemmas, all `@[simp]` in the `noether_simp` set:
+The lemmas live in two `simp` sets, because the two uses pull in opposite directions:
+
+- `noether_simp` normalises reductions (`sum_add`, `sum_sub`, `sum_smul`, `sum_roll`,
+  `sum_append`, the telescoping `sum_slice_diff`) and holds the generated definitions. It keeps
+  `roll` outside, so `sum_roll` can fire.
+- `noether_equiv` pushes `roll` inward through pointwise algebra (`roll_add`, `roll_mul`,
+  `roll_map`, `roll_roll`), for equivariance.
+
+### 7.2 Loops
+
+`lax.scan` is a left fold. With no per-step input it is `iterate f n init`:
 
 ```lean
-Tensor.sum_add, sum_sub, sum_smul, sum_zero, sum_neg
-Tensor.roll_add, roll_roll, roll_zero
-Tensor.sum_roll                       -- the star
-Tensor.concat_sum, slice_sum          -- for the un-idiomatized path
+theorem iterate_invariant {P : C → Prop} (hstep : ∀ c, P c → P (f c)) (h₀ : P init) :
+    ∀ n, P (iterate f n init)
 ```
 
-### 7.2 Scan
+`scan` has the same lemma for a step that reads a row of `xs`. A conservation proof for one step
+therefore lifts to a thousand timesteps at no extra cost, which is the whole value proposition for
+PDE users. A scan returns its carry only (no stacked outputs) and runs forward.
 
-`lax.scan` lowers cleanly (verified: `num_consts` / `num_carry` / `length` are
-right there in the jaxpr):
-
-```lean
-def scan (f : C → X → C) (init : C) (xs : Fin L → X) : C := ...  -- left fold
-
-theorem scan_invariant {P : C → Prop} (hstep : ∀ c x, P c → P (f c x)) (h₀ : P init) :
-    P (scan f init xs)
-```
-
-That meta-lemma is why `Invariant` is in the property library: a conservation
-proof for one step lifts to a proof for a thousand timesteps by
-`exact scan_invariant step_conserves h₀`. Time-loop conservation is then *free*
-once the step is proved — which is the whole value proposition for PDE users.
+`lax.while_loop` is `iterate` for an *opaque* number of steps. Noether proves nothing about
+termination, and needs nothing: an invariant of the body holds after however many steps it takes.
+`lax.custom_root` is an opaque value, so a theorem about an implicit step holds for whatever the
+solver returns, converged or not.
 
 ---
 
 ## 8. Emission
 
 ```lean
--- lean/Noether/Generated/FvStep.lean   -- GENERATED, do not edit
--- noether-ir-hash: 3f9a1c...
-import Noether
+-- lean/Noether/Generated/FvStep.lean, abridged
+@[noether_simp] noncomputable def fv_step {n : ℕ} (u : Tensor [n]) (lam : ℝ) : Tensor [n] :=
+  let t0 : Tensor [n] := (Tensor.map (fun x => x ^ (2 : ℕ)) u)
+  ...
 
-namespace Noether.Generated
-variable {n : ℕ}
-
-def fv_step (u : Tensor [n]) (lam : ℝ) : Tensor [n] :=
-  let F := u.map (fun x => 0.5 * x ^ 2)
-  u - lam • (F - F.roll 1)
-
-theorem fv_step_conserves (u : Tensor [n]) (lam : ℝ) :
-    (fv_step u lam).sum = u.sum := by
+/-- `conserves sum(u)`
+    Source: examples/finite_volume/advection.py
+-/
+theorem fv_step_conserves_u {n : ℕ} (u : Tensor [n]) (lam : ℝ) :
+    (Tensor.sum (fv_step u lam)) = (Tensor.sum u) := by
   noether_auto
 ```
 
 Design points:
 
-- **`let` per IR binding**, preserving names from the Python source where legal.
-  Generated Lean should be reviewable by the person who wrote the Python; that
-  is the difference between a tool people trust and a tool people tolerate.
-- **A source map** (`.noether/srcmap.json`) links every Lean line to a
-  `file:line` in Python, so a failed proof points at the loop that broke it.
-- **Statement hash in a comment**, for staleness detection (§9.2).
-- **One module per decorated function**, so a change recompiles one file.
+- **`let` per IR binding.** Functions and parameters keep their Python names; intermediate
+  values are numbered `t0`, `t1`, ... Generated Lean should be reviewable by the person who
+  wrote the Python.
+- **Source in the docstring.** Each theorem names its Python file, relative to the repository so
+  that every checkout generates the same text. There is no line-level source map; a failure is
+  explained by the residual goal instead (§9.1).
+- **One module per decorated function**, so a change rechecks one file. Two kernels with the
+  same name in different files get module names qualified by their path.
 
 ---
 
@@ -449,17 +503,20 @@ Design points:
 
 ### 9.1 Three tiers
 
-1. **`noether_auto`** — a macro: `simp [noether_simp]` to normalize sums,
-   rolls and elementwise ops, then `ring`/`linarith`/`positivity`/`omega`. This
-   should close all of `Conserves`, `Linear`, `Equivariant`, and easy
-   `Positive`. Target: the FV example proves with zero user Lean.
-2. **Sidecar manual proof** — when auto fails, Noether writes a stub to
-   `lean/Proofs/FvStep.lean` (once, never overwritten) and the user proves it in
-   Lean. Generated statements and human proofs live in **different files**; a
-   regeneration must never be able to destroy a proof someone spent an afternoon
-   on.
-3. **`admit=True`** — records an explicit axiom. Legal, loud, and listed in the
-   trust ledger forever.
+1. **`noether_auto`**: a `first` block of strategies, each ending in `done`. Signs come first,
+   then the two `simp` sets closed by `ring1`, `linarith` or `positivity`, then strategies for a
+   shape of goal: ratios and roots, loops, piecewise branches, bounds, energy estimates, positive
+   scale factors. `Tactic/Auto.lean` documents each. Two claims have their own tactic:
+   `noether_deriv` for `has_deriv`, `noether_stencil` for `Accurate`. Float proofs are generated
+   with the theorem (§2.1, §2.2).
+2. **Hand proof.** When automation fails, Noether reports the goal left after normalisation,
+   which usually shows the bug, and appends a stub to `lean/Noether/Proofs/<Module>.lean`.
+   Generated statements and human proofs live in **different files**; a regeneration must never
+   be able to destroy a proof someone spent an afternoon on.
+3. **`admit=["name"]`** accepts a theorem without proof. It is reported as admitted, never as
+   proved, and listed in the ledger. No Lean axiom is emitted, so no other proof can use it.
+
+`expect_fail=["name"]` declares the opposite: an obligation that must not prove (§12.3).
 
 ### 9.1.1 Primitive specifications
 
@@ -490,17 +547,17 @@ The specs are proved lemmas, so they add nothing to the trust ledger. `noether_a
 
 ### 9.2 Staleness
 
-The stub carries `-- noether-stmt-hash: abc123`. Change the Python, and the hash
-moves; Noether reports `STALE: fv_step_bounded — statement changed, proof may no
-longer apply` and writes the new statement as a comment next to the old proof.
+The stub carries `-- noether: fv_step_bounded stmt-hash=abc123`. Change what the Python claims,
+and the hash moves; Noether reports the proof as stale, with both hashes, until someone re-checks
+it and updates the comment. A matching hash is not trusted either: the proof's tactic block is
+compiled under the statement generated now, and an error or a `sorry` fails it.
 Silent staleness would be the worst possible failure mode for this tool, since
 it turns a green check into a lie.
 
 ### 9.3 Side conditions
 
 `Real` division in Lean is total with `x/0 = 0`, which does not model JAX. For
-`div`, `sqrt`, `log`, `pow`, Noether's default (`guard="hypothesis"`) hoists a
-hypothesis onto the theorem:
+`div`, `rem`, `sqrt`, `log` and `pow`, Noether hoists a hypothesis onto the theorem:
 
 ```lean
 theorem foo (u : Tensor [n]) (h : ∀ i, u i ≠ 0) : ...
@@ -515,120 +572,131 @@ with the loop's state before step `k` written in:
 (hdom0 : ∀ k0 : Fin 4, ∀ i, (Noether.iterate step (k0 : ℕ) u) i ≠ 0)
 ```
 
-Alternatives: `guard="junk"` (adopt Lean's convention, weaker theorem, no
-hypothesis) or `guard="prove"` (emit as a separate obligation). Whichever is
-used, the choice appears in the ledger — a theorem with an unnoticed
-`≠ 0` hypothesis is a classic way to fool yourself.
+Each condition is listed in the ledger: a theorem with an unnoticed `≠ 0` hypothesis is a classic
+way to fool yourself. There is no option to adopt Lean's convention silently, or to emit the
+condition as an obligation of its own.
+
+Hypotheses that contradict each other make a theorem true of nothing. `noether/witness.py`
+searches for an input that satisfies all of them, and a proof with none found is reported as `?`,
+possibly vacuous. `witness=` supplies one when the search misses it. A witness is checked in
+floating point, so it is evidence, not a proof.
 
 ---
 
 ## 10. Driver, cache, integration
 
-- **Driver** — `lake build` on the generated package; parse JSON diagnostics;
-  map positions back through the source map. Detects `sorry` via
-  `#print axioms` per theorem, so a stray `sorry` in a dependency cannot
-  masquerade as a proof.
-- **Cache** — content-addressed on `(ir_hash, stmt_hash, tactic_version,
-  mathlib_rev, noether_version)` in `.noether/cache.json`. Unchanged functions
-  never re-invoke Lean; this is what makes the pytest integration tolerable.
-- **pytest** — `noether.pytest_plugin` collects every `@prove`d function as a
-  test case, one per property. `pytest -m noether` in CI.
-- **CLI** — `noether check` (prove), `noether emit` (write Lean, no build),
-  `noether status` (trust ledger), `noether explain <fn>` (show the emitted
-  Lean + source map), `noether init` (scaffold the Lean package).
-- **Bootstrapping** — Lean is a heavy dependency. `noether init` installs
-  `elan`, pins `lean-toolchain`, and runs `lake exe cache get` for Mathlib
-  binaries. Without the cache, first build is ~an hour; with it, minutes. If
-  Lean is absent, `noether emit` still works and `noether check` fails with
-  install instructions rather than a traceback.
+- **Driver**: builds the support library with `lake build Noether`, then runs
+  `lake env lean --json` on each module and assigns each diagnostic to the theorem whose lines it
+  falls in. Lean reports `sorry` as a warning; the driver counts it as a failure.
+- **Cache**: content-addressed in `.noether/cache.json`, keyed on the statement, the definitions
+  it uses, a hash of Noether's Lean library, the toolchain and the Mathlib revision. The key is
+  the generated Lean, not the Python, so an edit that lowers to the same IR is not re-proved.
+  Hand proofs are not cached; they are re-checked on every run.
+- **pytest**: `noether.pytest_plugin` turns every property in a `test_noether*.py` file into a
+  test case. `pytest -m noether` runs them. Without Lean they skip, never pass.
+- **CLI**: `noether check` (prove), `emit` (write Lean, no build), `status` (results and
+  ledger), `validate` (§12), `ops` (the registry), `init` (create or update the Lean project).
+- **CI**: `emit --check` fails when a generated statement differs from the committed one, and
+  `check --github` annotates failures. `.github/workflows/noether.yml` is the setup to copy; it
+  re-proves everything without the cache once a week.
+- **Bootstrapping**: Lean is a heavy dependency, and `elan` is the user's to install.
+  `noether init` copies the packaged Lean project, runs `lake exe cache get` for Mathlib
+  binaries, and builds. Run again after an upgrade, it updates the library files and leaves
+  `Generated/` and `Proofs/` alone. If Lean is absent, `noether emit` still works and
+  `noether check` still writes the statements, but reports them as skipped and exits 1.
 
 ---
 
 ## 11. Repo layout
 
 ```
-noether/
-├── pyproject.toml            # jax>=0.6, numpy; lean via elan (not a py dep)
-├── README.md  DESIGN.md
-├── noether/
-│   ├── api.py                # @prove, @theorem, @spec
-│   ├── typing.py             # Real["n"], symbolic dims
-│   ├── numpy.py              # structure-preserving primitives (§6.1)
-│   ├── spec/
-│   │   ├── prop.py           # Prop AST: eq, le, forall_idx, implies
-│   │   ├── properties.py     # Conserves, Linear, Invariant, ...
-│   │   └── trace.py          # spec → (IR, Prop)
-│   ├── ir/
-│   │   ├── core.py  shapes.py  check.py
-│   │   ├── from_jaxpr.py     # lowering + registry
-│   │   ├── idiom.py          # re-idiomatization (§6.2)
-│   │   ├── simplify.py
-│   │   └── interp.py         # numpy reference interpreter (§12.1)
-│   ├── lean/
-│   │   ├── ast.py  emit.py  theorem.py
-│   │   ├── project.py  driver.py  cache.py  srcmap.py
-│   ├── report.py  cli.py  pytest_plugin.py
-├── lean/                     # lake package, hand-written
-│   ├── lakefile.toml  lean-toolchain
-│   └── Noether/
-│       ├── Index.lean  Tensor.lean  Ops.lean  Scan.lean
-│       ├── Lemmas/Sum.lean  Roll.lean  Linear.lean  Positivity.lean
-│       ├── Tactic/Auto.lean  Simp.lean
-│       ├── Float.lean        # computable model, testing only (§12.2)
-│       ├── Generated/        # emitted; gitignored or committed, user's call
-│       └── Proofs/           # human proofs; NEVER overwritten
-├── examples/
-│   ├── finite_volume/        # flagship: advection + Burgers, conservative
-│   ├── heat_smoother/        # linearity, positivity, maximum principle
-│   └── scan_timeloop/        # invariant lifted through 1000 steps
-└── tests/
+noether/                      the Python library
+  api.py                      @prove, the kernel registry
+  typing.py  tracing.py       Real["n"], PyTree specs, tracing a kernel to IR
+  numpy.py                    structure-preserving primitives (§6.2)
+  numpy_code.py  unroll.py    the NumPy front end; fixed-shape code as scalars
+  spec/
+    prop.py  trace.py         propositions; (kernel, property) → obligation
+    properties.py  structure.py  analysis.py  optics.py    the property library
+  ir/
+    core.py  shapes.py  registry.py
+    from_jaxpr.py  idiom.py   lowering, and idiom recovery (§6.1)
+    guards.py  inline.py      side conditions (§9.3); let-inlining
+    interp.py                 NumPy reference interpreter (§12.1)
+  lean/
+    emit.py  theorem.py       definitions; statements and modules
+    floats.py  error_bound.py float claims and their proofs (§2.1, §2.2)
+    project.py  driver.py  cache.py
+  check.py  report.py  witness.py
+  validate.py  lean_eval.py   differential tests (§12)
+  roundoff.py                 noether.error_bound
+  cli.py  pytest_plugin.py
+lean/                         the Lake package, shipped in the wheel as noether/_lean
+  NoetherFloat.lean           IEEE formats from FloatLib
+  Noether/
+    Index  Tensor  Axis  Scan the array and loop model
+    Eval                      evaluating definitions on literals (§12.2)
+    Optics  Stage  Transfer   adjoints, splitting, carrying theorems across equivalences
+    Lemmas/  Tactic/          simp sets and specs; noether_auto, noether_step, noether_deriv
+    Float/                    the rounding model
+    Library/                  theorems about schemes in general
+    Generated/                emitted statements; committed
+    Proofs/                   hand proofs; never overwritten
+examples/                     kernels with their claims, and controls that must fail
+tests/                        regression tests
 ```
 
 ---
 
 ## 12. Validating the translation
 
-The proofs are only as good as the lowering. Two independent checks:
+The proofs are only as good as the lowering. `noether validate` runs two
+independent checks:
 
 ### 12.1 IR vs JAX (catches `from_jaxpr` bugs)
-`noether/ir/interp.py` evaluates the IR in NumPy. Hypothesis-driven fuzzing
-asserts `interp(ir, x) ≈ jax_fn(x)` over random inputs and shapes for every
-example and test. Cheap, runs in normal CI, catches the realistic bug class.
+`noether/ir/interp.py` evaluates the IR in NumPy, and `noether/validate.py` compares it with the
+JAX function on random inputs at several sizes. Sizes 1 and 2 are included because that is where
+an off-by-one in a shift shows up.
 
-### 12.2 Lean vs NumPy (catches `emit` bugs)
-`Noether/Float.lean` gives a computable `Float`-valued mirror of each op, with a
-`#eval` harness comparing against recorded NumPy outputs. Only validates the
-emitter's op semantics, not the ℝ model — but that's exactly the layer §12.1
-can't reach. Stretch goal; until it lands, the emitter is reviewed code, and the
-ledger says so.
+### 12.2 Lean vs NumPy (catches errors in the Lean definitions)
+§12.1 never runs the Lean definitions the theorems are about. `noether/lean_eval.py` closes that
+step: for every operation a kernel uses, it applies the Lean rendering to literal tensors of
+small rationals and asks Lean to prove the result equals the NumPy model's. An equation that
+reduces to `False` means the definition is wrong. Operations with no exact rational evaluation
+(`exp`, `sqrt`, ...) are listed as untested.
+
+Both are tests, not proofs: the lowering and the primitive model remain trusted code. CI does not
+run `noether validate` yet; the unit tests cover parts of both.
 
 ### 12.3 Negative tests
-For every property, a deliberately-broken variant (non-conservative flux,
-asymmetric stencil) that Lean **must** fail to prove. A verifier that proves
-everything proves nothing; these tests are how we know `noether_auto` isn't
-vacuous.
+Deliberately broken variants (a non-conservative flux, an asymmetric stencil, a wrong sign) sit
+beside the real claims in the examples, marked `expect_fail`. Lean **must** fail to prove them,
+and the run fails if one ever proves. A verifier that proves everything proves nothing; these
+are how we know `noether_auto` isn't vacuous.
 
 ---
 
-## 13. Milestones
+## 13. Status
 
-**M0 — end-to-end skeleton.** Elementwise + `sum` + `roll`; `Conserves`; Lean
-package with `Tensor`, `sum_roll`, `noether_auto`; the FV example proves with no
-hand-written Lean. *Acceptance: `noether check examples/finite_volume` is green,
-and the negative variant is red.*
+Done (`README.md` lists which properties have a worked example):
 
-**M1 — usable.** Property library, `@theorem` Layer 2, proof cache, sidecar
-proofs + staleness, pytest plugin, source maps, trust ledger.
+- the pipeline end to end, with symbolic shapes, idiom recovery, 2-D stencils and `where`
+- `scan`, `while_loop` and `custom_root`
+- the property library, `Custom`, hand proofs with staleness, the cache, the pytest plugin, the
+  ledger and CI support
+- differential tests of both the lowering and the Lean definitions
+- float theorems and error bounds
+- proofs that use a called kernel's proved theorems
+- NumPy, PyTree and Equinox front ends
 
-**M2 — real kernels.** `scan` + `scan_invariant`; symbolic shapes throughout;
-matmul, slicing, concatenate, pad, transpose, reshape; the re-idiomatization
-pass. *Acceptance: a 1000-step time loop conserves, proved by induction.*
+Not done:
 
-**M3 — breadth.** `cond`/`select`, restricted `gather`, 2-D stencils,
-`MaximumPrinciple`, `Float` differential testing.
-
-**M4 — extensibility.** Public API for user-defined primitives (Python lowering
-+ Lean definition + lemma) and user-defined properties. Docs, tutorial.
+- `lax.cond`, reverse scans, stacked scan outputs, integer arrays, and partial `max`/`min`/`prod`
+  reductions: all hard errors
+- overflow, NaN, fused multiply-add and reductions in the float model
+- a documented public API for user-defined primitives; `noether.ir.registry.register` exists, but
+  a new JAX primitive also needs a lowering handler and a Lean definition
+- `noether validate` in CI
 
 ---
 
@@ -636,23 +704,26 @@ pass. *Acceptance: a 1000-step time loop conserves, proved by induction.*
 
 | Risk | Mitigation |
 |---|---|
-| **Idiom loss makes proofs infeasible** (§6) — the primary technical risk | `noether.numpy` shims as the recommended path; peephole pass as fallback; both validated by the M0 acceptance test |
-| jaxpr surface is huge and unstable | Explicit registry, hard errors, IR as a firewall; pin JAX minor version |
-| `noether_auto` too weak → everyone writes Lean → nobody uses it | Tier-1 coverage is an explicit M0/M1 acceptance criterion, measured on real examples |
+| **Idiom loss makes proofs infeasible** (§6) — the primary technical risk | Structural recovery of `roll` and `mean`, with `noether.numpy` shims where it cannot reach; both meet the same lemmas |
+| jaxpr surface is huge and unstable | Explicit registry, hard errors, IR as a firewall; `uv.lock` pins the JAX version CI runs |
+| `noether_auto` too weak → everyone writes Lean → nobody uses it | Coverage is measured on the examples: most prove with no hand-written Lean (README, Status) |
 | Mathlib churn breaks generated proofs | Pin `lean-toolchain` + Mathlib rev; upgrades are deliberate, cache keyed on rev |
 | Lean install friction | `noether init` + `lake exe cache get`; `emit` works without Lean |
-| Users over-read the ℝ result as a float guarantee | §2 in README, ledger in every report, `ℝ` visible in output |
+| Users over-read the ℝ result as a float guarantee | The table at the top of the README, the ledger, and `Rounded`/`ErrorBound` for claims about floats |
 
 ## 15. Open questions
 
-1. **Is `noether.numpy` acceptable to users, or must §6.2 carry the load?**
-   Decide from M0 experience. Affects adoption more than anything else here.
-2. **Commit `Generated/`?** Committing makes proofs reviewable in PRs and CI
-   fast; not committing avoids churn. Default: commit, with a lint that it's
-   in sync.
-3. **`while_loop`** needs a termination argument. Require a user-supplied fuel
-   bound, or defer past M3?
-4. **Integer/index reasoning.** `Fin` arithmetic and `omega` will be the second
-   automation cliff after sums. May need its own tactic.
-5. **Does `Exact(on=polynomials(k))` reach order-of-accuracy proofs?** That
-   would be a genuinely novel capability, and also a research project.
+Settled since the first draft: unmodified `jnp` code carries the load, not the shims (§6);
+`Generated/` is committed, with `emit --check` as the lint; `while_loop` needs no termination
+argument, because its step count is opaque (§7.2); and order-of-accuracy proofs work, through
+Taylor's theorem (`Accurate`) rather than exactness on polynomials.
+
+Still open:
+
+1. **Integer and index reasoning.** `Fin` arithmetic is still the weak spot after sums, and
+   integer arrays have no model. It may need its own tactic.
+2. **Overflow and NaN.** The float model has no upper exponent bound. A theorem that a kernel
+   stays finite for inputs in a given range would close the largest remaining gap in §2.
+3. **How far `noether_step` should go.** Its specs are mostly signs. Bounds, equalities and case
+   splits might replace some of `noether_auto`'s goal-specific strategies.
+4. **Summation by parts beyond one dimension.** `noether_energy` works on 1-D periodic grids only.

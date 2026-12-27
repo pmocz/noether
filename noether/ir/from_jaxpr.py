@@ -7,10 +7,12 @@ with a hint -- never an approximation.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
-
+import hashlib
 import itertools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -1154,7 +1156,7 @@ def _lower_call(ctx, eqn, args):
     rolled = match_roll(eqn, inner)
     params = rolled and _roll_params(rolled.shift, rolled.axis, args[0].ty.rank)
     if params is not None:
-        ctx.note_idiom(idiom.describe("jnp.roll", ctx.source))
+        ctx.note_idiom(idiom.describe("jnp.roll"))
         return ctx.prim("roll", args, **params)
 
     # `jnp.flip` is a jitted `_flip` around one `rev`: a definition of its own would only
@@ -1192,10 +1194,7 @@ def _lower_call(ctx, eqn, args):
     sub = lower_closed_jaxpr(
         inner, base, param_names=_arg_names(inner), param_types=[a.ty for a in args]
     )
-    # A proved kernel's definition comes from its own module, by name; a helper's from this one.
-    unique = _unique_def_name(base, sub, by_body=kernel is None)
-    if unique != base:
-        sub = dataclasses.replace(sub, name=unique)
+    sub = _uniquely_named(dataclasses.replace(sub, name=_unique_def_name(base, sub)))
     if kernel is not None:
         sub = dataclasses.replace(sub, kernel=kernel)
     ctx.subfuncs.append(sub)
@@ -1207,50 +1206,81 @@ def _lower_call(ctx, eqn, args):
     return [Proj(v, i, erased_type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
 
 
-#: name -> {signature, or signature and body: name used}. One Python helper called at two shapes
-#: (`jnp.var` of an `n`-vector and of an `n + m`-vector) lowers to two definitions; they must not
-#: share a name.
+#: name -> {signature: name used}. One Python helper called at two shapes (`jnp.var` of an
+#: `n`-vector and of an `n + m`-vector) lowers to two definitions; they must not share a name.
 _DEF_NAMES: dict[str, dict[str, str]] = {}
-#: name used -> the body emitted under it (for a proved kernel, the body its own module holds).
-#: Every name handed out is here, whatever Python name it came from. A helper called
-#: at one shape with two bodies (a jitted helper with a static argument, `scale(x, k=2.0)` and
-#: `scale(x, k=3.0)`; `jnp.where` with a mask broadcast along the rows and along the columns of a
-#: square state) must not share a name, and neither may a suffixed name and another helper that is
-#: called that in Python (`scale_2`): a module emits one definition per name, so the second use of
-#: a name would mean the first.
-_DEF_BODIES: dict[str, str] = {}
 
 
-def _fresh_def_name(base: str) -> str:
-    if base not in _DEF_BODIES:
-        return base
-    n = 2
-    while f"{base}_{n}" in _DEF_BODIES:
-        n += 1
-    return f"{base}_{n}"
-
-
-def _unique_def_name(base: str, func: Func, by_body: bool = True) -> str:
+def _unique_def_name(base: str, func: Func) -> str:
     sig = " ".join(str(p.ty) for p in func.params) + " -> " + str(func.result.ty)
     seen = _DEF_NAMES.setdefault(base, {})
-    from ..lean.emit import emit_def  # the body as Lean reads it; imported here, emit imports ir
+    if sig not in seen:
+        seen[sig] = base if not seen else f"{base}_{len(seen) + 1}"
+    return seen[sig]
 
+
+#: Definition name -> digest of the definition it stands for, within one kernel's module.
+_DEFINITIONS: contextvars.ContextVar[dict[str, bytes] | None] = contextvars.ContextVar(
+    "noether_definitions", default=None
+)
+
+
+@contextlib.contextmanager
+def one_module():
+    """Everything lowered inside goes to one Lean module, where a name has one meaning."""
+    token = _DEFINITIONS.set({})
     try:
-        body = emit_def(dataclasses.replace(func, name="_"))
-    except Exception:  # noqa: BLE001 - a body Lean cannot take fails later, with its own message
-        body = repr((func.body, func.result))
-    key = sig + "\n" + body
-    if not by_body:
-        # A proved kernel keeps one name per signature: its module defines it under that name.
-        if sig not in seen:
-            seen[sig] = seen.get(key) or _fresh_def_name(base)
-            _DEF_BODIES.setdefault(seen[sig], body)
-        seen.setdefault(key, seen[sig])
-        return seen[sig]
-    if key not in seen:
-        seen[key] = _fresh_def_name(base)
-        _DEF_BODIES[seen[key]] = body
-    return seen[key]
+        yield
+    finally:
+        _DEFINITIONS.reset(token)
+
+
+def _uniquely_named(func: Func) -> Func:
+    """``func``, renamed if its name already stands for a different definition.
+
+    Definitions are merged by name, so two that differ must never share one: Lean would be shown
+    the first in place of the second, and could prove a claim that is false of the code. JAX
+    gives one name to ``jnp.gradient(u, axis=0)`` and ``jnp.gradient(u, axis=1)``, and the
+    bodies of two loops in one kernel are both ``<kernel>_body``.
+    """
+    known = _DEFINITIONS.get()
+    assert known is not None, "lower_closed_jaxpr opens a module when there is none"
+    digest = _digest(func)
+    name, n = func.name, 1
+    while known.setdefault(name, digest) != digest:
+        n += 1
+        name = f"{func.name}_alt{n}"
+    return func if name == func.name else dataclasses.replace(func, name=name)
+
+
+def _digest(func: Func) -> bytes:
+    """A hash of all that a definition says: every field of every node, array contents included."""
+    h = hashlib.sha256()
+
+    def add(x) -> None:
+        if isinstance(x, Func) and x is not func:
+            h.update(f"<{x.name}>".encode())  # already unique, so the name is the definition
+        elif isinstance(x, Func):
+            add((x.params, x.body, x.result))
+        elif isinstance(x, (np.ndarray, np.generic)):
+            h.update(f"{x.dtype}{x.shape}".encode())
+            h.update(np.ascontiguousarray(x).tobytes())
+        elif isinstance(x, Mapping):
+            add(sorted(x.items()))
+        elif isinstance(x, (tuple, list)):
+            h.update(f"({len(x)}".encode())
+            for y in x:
+                add(y)
+        elif dataclasses.is_dataclass(x):
+            h.update(type(x).__name__.encode())
+            for f in dataclasses.fields(x):
+                if f.name != "solve_jaxpr":  # for the interpreter only; it is never emitted
+                    add(getattr(x, f.name))
+        else:
+            h.update(f"{type(x).__name__}:{x!r};".encode())
+
+    add(func)
+    return h.digest()
 
 
 def _arg_names(closed) -> Sequence[str] | None:
@@ -1300,7 +1330,7 @@ def _lower_scan(ctx, eqn, args):
         )
     num_consts, num_carry = _scan_arity(p)
     length = from_jax_dim(p["length"])
-    body = lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body"))
+    body = _uniquely_named(lower_closed_jaxpr(p["jaxpr"], _lean_name(f"{ctx.name}_body")))
     ctx.subfuncs.append(body)
     ctx.subfuncs.extend(body.subfuncs)
 
@@ -1326,8 +1356,8 @@ def _lower_while(ctx, eqn, args):
     p = eqn.params
     cond_nconsts = int(p["cond_nconsts"])
     body_nconsts = int(p["body_nconsts"])
-    cond = lower_closed_jaxpr(p["cond_jaxpr"], _lean_name(f"{ctx.name}_cond"))
-    body = lower_closed_jaxpr(p["body_jaxpr"], _lean_name(f"{ctx.name}_body"))
+    cond = _uniquely_named(lower_closed_jaxpr(p["cond_jaxpr"], _lean_name(f"{ctx.name}_cond")))
+    body = _uniquely_named(lower_closed_jaxpr(p["body_jaxpr"], _lean_name(f"{ctx.name}_body")))
     ctx.subfuncs.extend([cond, *cond.subfuncs, body, *body.subfuncs])
 
     cond_consts = tuple(args[:cond_nconsts])
@@ -1479,6 +1509,11 @@ def lower_closed_jaxpr(
     param_types: Sequence[Type] | None = None,
 ) -> Func:
     """Lower a ``ClosedJaxpr`` into a :class:`Func`."""
+    if _DEFINITIONS.get() is None:
+        with one_module():
+            return lower_closed_jaxpr(
+                closed, name, param_names=param_names, source=source, param_types=param_types
+            )
     jaxpr = closed.jaxpr
     ctx = LoweringCtx(name, source)
     env: dict[Any, Expr] = {}

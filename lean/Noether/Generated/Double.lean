@@ -24,7 +24,7 @@ set_option maxRecDepth 8000
   let t0 : Tensor [n] := (x * (Tensor.replicate (2 : ℝ)))
   t0
 
-@[noether_simp] noncomputable def scale_2 {n : ℕ} (x : Tensor [n]) : Tensor [n] :=
+@[noether_simp] noncomputable def scale_alt2 {n : ℕ} (x : Tensor [n]) : Tensor [n] :=
   let t0 : Tensor [n] := (x * (Tensor.replicate (3 : ℝ)))
   t0
 
@@ -39,7 +39,7 @@ theorem double_twice_is_two_times {n : ℕ} (x : Tensor [n]) :
     Source: examples/structure/static_argument_helper.py
 -/
 theorem double_twice_is_thrice {n : ℕ} (x : Tensor [n]) :
-    ((scale x) : Tensor [n]) = ((scale_2 x) : Tensor [n]) := by
+    ((scale x) : Tensor [n]) = ((scale_alt2 x) : Tensor [n]) := by
   noether_auto
 
 
