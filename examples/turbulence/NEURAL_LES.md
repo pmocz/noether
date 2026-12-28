@@ -64,6 +64,30 @@ cells; its error counts the other 25.
 `les_step` gives the same errors as the plain midpoint rule to within 0.001, so the guarantee on
 the time step is close to free here.
 
+## On finer grids
+
+The closures trained on 64 cells, run on finer grids without retraining. Relative L² error
+against an 8192-cell run, on eight flows that no seed trained on; the certified column is the
+median over five seeds, then the range. These flows differ from the table's above, and so do the
+errors at 64 cells.
+
+| cells | none | Smagorinsky | certified |
+|---|---|---|---|
+| 64 | 83.2% | 10.3% | 5.3% (4.6–7.7) |
+| 128 | 14.7% | 5.90% | 2.63% (2.48–3.18) |
+| 256 | 4.75% | 2.96% | 1.62% (1.51–1.78) |
+| 512 | 1.36% | 1.25% | 0.80% (0.72–0.88) |
+| 1024 | 0.34% | 0.43% | 0.28% (0.26–0.31) |
+| 2048 | 0.080% | 0.127% | 0.068% (0.068–0.080) |
+| 4096 | 0.016% | 0.035% | 0.014% (0.012–0.016) |
+
+![Error against grid size](figures/les_resolution.png)
+
+The certified closure fades as the grid resolves the shocks, though it knows neither `nu` nor the
+cell size. Smagorinsky's does not fade fast enough: from 1024 cells it is worse than no closure.
+At 4096 cells the certified closure and none are level: they differ by less than the reference's
+own likely error, about 0.004%. Coarser grids are harder, as the 32-cell column above shows.
+
 ## What it looks like
 
 ![Animation: DNS against no closure, Smagorinsky and the certified closure](figures/les_vs_dns.gif)
@@ -112,4 +136,8 @@ noether check examples/turbulence
 for seed in 0 1 2 3 4; do python examples/turbulence/_run_burgers_les.py $seed; done   # ~3 min each
 python examples/turbulence/_run_burgers_les.py summary
 python examples/turbulence/_plot_burgers_les.py   # figures, ~2 min
+
+python examples/turbulence/_run_burgers_resolution.py reference   # ~1 min
+for seed in 0 1 2 3 4; do python examples/turbulence/_run_burgers_resolution.py $seed; done   # ~3 min each
+python examples/turbulence/_run_burgers_resolution.py summary
 ```
