@@ -71,7 +71,8 @@ the time step is close to free here.
 Seed 3, whose certified closure has the median error of the five, on the unseen flow where that
 closure has its median error. Without a closure the shocks break up into grid-scale oscillations.
 Smagorinsky rings next to shocks; the certified closure mostly does not. Both smear a shock over
-a cell or two, as 64 cells must.
+a cell or two, as 64 cells must. Of the properties listed, momentum and energy hold for the whole
+time step, the others for the closure.
 
 ![Velocity at three times, at the training Reynolds number and ten times it](figures/les_vs_dns.png)
 

@@ -28,6 +28,22 @@ INK, MUTED, GRID, DNS = "#191919", "#666666", "#e6e6e6", "#a8a8a8"
 COLOR = {"none": "#00b894", "smagorinsky": "#f47230", "certified": "#257de0"}
 LABEL = {"none": "No closure", "smagorinsky": "Smagorinsky, fitted",
          "certified": "Certified neural net"}
+# What each run solves, and what `noether check` proves of `closure` and `les_step`.
+EQUATION = {
+    "none": r"$u_t + (u^2/2)_x = \nu\,u_{xx}$",
+    "smagorinsky": "$u_t + (u^2/2)_x = \\nu\\,u_{xx} + \\tau_x$\n"
+    "$\\tau = C\\,|\\Delta u|\\;\\Delta u$",
+    "certified": "$\\tau = |W_2\\,\\mathrm{ReLU}(W_1 z)|\\;\\Delta u$\n"
+    "$z = (\\Delta u,\\ \\Delta u_- + \\Delta u_+,\\ |\\Delta u_+ - \\Delta u_-|)$",
+}
+PROVED = (  # x, y in the panel
+    (0.03, 0.175, "@noether.prove, for any weights:"),
+    (0.03, 0.135, "✓ momentum conserved"),
+    (0.03, 0.095, "✓ energy never grows"),
+    (0.03, 0.055, "✓ mirror symmetric"),
+    (0.44, 0.135, "✓ Galilean invariant"),
+    (0.44, 0.095, "✓ homogeneous, degree 2"),
+)
 X = (np.arange(N) + 0.5) / N
 
 plt.rcParams.update({
@@ -179,8 +195,12 @@ def animation(flow, fine, ref, coarse):
         ax.spines[:].set(visible=True, color=INK)
         ax.tick_params(left=ax is axes[0])
         ax.set_title(f"{LABEL[name]}, {N} cells", color=COLOR[name], weight="bold", size=13.5)
-        note = ax.text(0.97, 0.04, "error 0.0%", transform=ax.transAxes, ha="right")
+        note = ax.text(0.97, 0.025, "error 0.0%", transform=ax.transAxes, ha="right")
+        ax.text(0.5, 0.97, EQUATION[name], transform=ax.transAxes, ha="center", va="top",
+                size=11.5, linespacing=1.5)
         lines.append((name, a, b, note))
+    for x, y, text in PROVED:
+        axes[2].text(x, y, text, transform=axes[2].transAxes, size=8.5, color=COLOR["certified"])
     axes[0].set_ylabel("velocity")
     fig.legend(handles=[lines[0][1]], loc="upper right", bbox_to_anchor=(12.7 / w, 1.0))
     clock = fig.text(0.6 / w, 4.9 / h, "t = 0.00", fontsize=12)
@@ -195,7 +215,7 @@ def animation(flow, fine, ref, coarse):
         clock.set_text(f"t = {i * run.SNAP:.2f}")
 
     FuncAnimation(fig, frame, frames=COUNT + 12).save(
-        OUT / "les_vs_dns.gif", writer=PillowWriter(fps=10), dpi=90
+        OUT / "les_vs_dns.gif", writer=PillowWriter(fps=10), dpi=110
     )
 
 
