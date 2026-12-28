@@ -66,11 +66,12 @@ the time step is close to free here.
 
 ## What it looks like
 
-![Animation: DNS against Smagorinsky and the certified closure](figures/les_vs_dns.gif)
+![Animation: DNS against no closure, Smagorinsky and the certified closure](figures/les_vs_dns.gif)
 
 Seed 3, whose certified closure has the median error of the five, on the unseen flow where that
-closure has its median error. Smagorinsky rings next to shocks; the certified closure mostly
-does not. Both smear a shock over a cell or two, as 64 cells must.
+closure has its median error. Without a closure the shocks break up into grid-scale oscillations.
+Smagorinsky rings next to shocks; the certified closure mostly does not. Both smear a shock over
+a cell or two, as 64 cells must.
 
 ![Velocity at three times, at the training Reynolds number and ten times it](figures/les_vs_dns.png)
 

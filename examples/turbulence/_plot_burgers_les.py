@@ -1,4 +1,4 @@
-"""Figures: DNS against 64-cell simulations with Smagorinsky and the certified closure.
+"""Figures: DNS against 64-cell simulations with no closure, Smagorinsky and the certified one.
 
 Nothing is picked by eye. The weights are those of seed 3, whose certified closure has the median
 error of the five in ``burgers_les.json``, and the flow shown is the one of the 32 unseen test
@@ -26,7 +26,8 @@ OUT = pathlib.Path(__file__).parent / "figures"
 SEED, N, COUNT = 3, run.N, 50
 INK, MUTED, GRID, DNS = "#191919", "#666666", "#e6e6e6", "#a8a8a8"
 COLOR = {"none": "#00b894", "smagorinsky": "#f47230", "certified": "#257de0"}
-LABEL = {"none": "No closure", "smagorinsky": "Smagorinsky, fitted", "certified": "Certified neural"}
+LABEL = {"none": "No closure", "smagorinsky": "Smagorinsky, fitted",
+         "certified": "Certified neural net"}
 X = (np.arange(N) + 0.5) / N
 
 plt.rcParams.update({
@@ -166,19 +167,23 @@ def space_time_figure(flow, ref, coarse):
 
 
 def animation(flow, fine, ref, coarse):
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
+    # Three framed squares of 4 inches that touch, with room for the labels around them.
+    w, h = 12.8, 5.2
+    fig, axes = plt.subplots(1, 3, figsize=(w, h), sharey=True, gridspec_kw=dict(
+        left=0.6 / w, right=12.6 / w, bottom=0.5 / h, top=4.5 / h, wspace=0))
     lines = []
-    top = 1.1 * np.abs(fine).max()
-    for ax, name in zip(axes, ("smagorinsky", "certified")):
+    for ax, name in zip(axes, COLOR):
         a = draw_dns(ax, fine[0])
-        b = ax.plot(X, coarse[name][0, flow], color=COLOR[name], lw=1.6, marker="o", ms=3,
-                    label=f"{LABEL[name]}, {N} cells")[0]
-        style(ax, xlim=(0, 1), ylim=(-top, top), xlabel="x")
-        ax.legend(loc="upper right")
-        note = ax.set_title("t = 0.00")
+        b = ax.plot(X, coarse[name][0, flow], color=COLOR[name], lw=1.6, marker="o", ms=3)[0]
+        ax.set(xlim=(0, 1), ylim=(-3, 3), xlabel="x", xticks=(0.2, 0.4, 0.6, 0.8))
+        ax.spines[:].set(visible=True, color=INK)
+        ax.tick_params(left=ax is axes[0])
+        ax.set_title(f"{LABEL[name]}, {N} cells", color=COLOR[name], weight="bold", size=13.5)
+        note = ax.text(0.97, 0.04, "error 0.0%", transform=ax.transAxes, ha="right")
         lines.append((name, a, b, note))
     axes[0].set_ylabel("velocity")
-    fig.tight_layout()
+    fig.legend(handles=[lines[0][1]], loc="upper right", bbox_to_anchor=(12.7 / w, 1.0))
+    clock = fig.text(0.6 / w, 4.9 / h, "t = 0.00", fontsize=12)
 
     def frame(i):
         i = min(i, COUNT)
@@ -186,7 +191,8 @@ def animation(flow, fine, ref, coarse):
             a.set_ydata(fine[i])
             b.set_ydata(coarse[name][i, flow])
             e = error(coarse[name][i, flow], ref[i, flow])
-            note.set_text(f"t = {i * run.SNAP:.2f}    error {e:.1%}")
+            note.set_text(f"error {e:.1%}")
+        clock.set_text(f"t = {i * run.SNAP:.2f}")
 
     FuncAnimation(fig, frame, frames=COUNT + 12).save(
         OUT / "les_vs_dns.gif", writer=PillowWriter(fps=10), dpi=90
