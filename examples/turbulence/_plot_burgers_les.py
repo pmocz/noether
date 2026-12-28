@@ -33,8 +33,9 @@ EQUATION = {
     "none": r"$u_t + (u^2/2)_x = \nu\,u_{xx}$",
     "smagorinsky": "$u_t + (u^2/2)_x = \\nu\\,u_{xx} + \\tau_x$\n"
     "$\\tau = C\\,|\\Delta u|\\;\\Delta u$",
-    "certified": "$\\tau = |W_2\\,\\mathrm{ReLU}(W_1 z)|\\;\\Delta u$\n"
-    "$z = (\\Delta u,\\ \\Delta u_- + \\Delta u_+,\\ |\\Delta u_+ - \\Delta u_-|)$",
+    "certified": "$u_t + (u^2/2)_x = \\nu\\,u_{xx} + \\tau_x$\n"
+    "$\\tau = |\\mathrm{NN}(\\Delta u_-, \\Delta u, \\Delta u_+)|\\;\\Delta u$\n"
+    "NN: ReLU network, no biases",
 }
 PROVED = (  # x, y in the panel
     (0.03, 0.175, "@noether.prove, for any weights:"),
