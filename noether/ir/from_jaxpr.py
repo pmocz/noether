@@ -233,6 +233,20 @@ def _bound_value(ctx: LoweringCtx, e: Expr) -> Expr:
             return e
 
 
+def _shows_shape(ctx: LoweringCtx, e: Expr) -> bool:
+    """Whether Lean can read the whole shape of `e` off its text. ``Tensor.rows v`` does not say
+    how many rows, nor ``Tensor.replicate c`` anything, so an elementwise expression of only
+    these leaves it open; an operand that is a parameter, say, settles it for the rest."""
+    e = _bound_value(ctx, e)
+    if not isinstance(e, Prim):
+        return not isinstance(e, Lit)
+    if e.op in ("rows", "cols", "replicate"):
+        return False
+    if e.op in _DIRECT.values():
+        return any(_shows_shape(ctx, a) for a in e.args)
+    return True
+
+
 def _vector_against_matrix(ctx, a: Expr, aval, out_full) -> Expr | None:
     """An elementwise operand of shape ``(1, n)`` or ``(m, 1)`` against an ``(m, n)`` result:
     ``lax`` broadcasts its size-1 axis implicitly (``k + b``). Lowered without its unit axes the
@@ -255,6 +269,31 @@ def _vector_against_matrix(ctx, a: Expr, aval, out_full) -> Expr | None:
     return ctx.prim(op, (a,), shape=out, along=op)
 
 
+def _expand_units(ctx, a: Expr, aval, out_full) -> Expr | None:
+    """An elementwise operand whose size-1 axes ``lax`` stretches to the result's, as in
+    ``x[None, :, :] - x[:, None, :]``: a new axis for each one stretched."""
+    if aval is None or len(aval.shape) != len(out_full):
+        return None
+    where = _axis_map(aval, a)
+    if [w for w in where if w is not None] != list(range(a.ty.rank)):
+        return None
+    axis = 0
+    stretched = []
+    for w, d in zip(where, out_full):
+        if isinstance(d, int) and d == 1:
+            if w is not None:
+                return None  # a parameter that kept a unit axis the result does not have
+            continue
+        if w is None:
+            stretched.append((axis, d))
+        elif a.ty.shape[w] != d:
+            return None
+        axis += 1
+    for ax, size in stretched:  # in ascending order, so each lands at its final position
+        a = ctx.bind(ctx.prim("broadcast_axis", (a,), axis=ax, size=size))
+    return a
+
+
 def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape, eqn=None) -> list[Expr]:
     """jaxpr allows scalar operands to stand in for full-shape ones.
 
@@ -272,6 +311,11 @@ def _broadcast(ctx: LoweringCtx, args: Sequence[Expr], out_shape, eqn=None) -> l
             aval = getattr(eqn.invars[i], "aval", None)
             full = from_jax_shape(eqn.outvars[0].aval.shape)
             b = _vector_against_matrix(ctx, a, aval, full)
+            if b is not None:
+                a = b
+        if eqn is not None and a.ty.rank >= 1 and a.ty.shape != tuple(out_shape):
+            aval = getattr(eqn.invars[i], "aval", None)
+            b = _expand_units(ctx, a, aval, from_jax_shape(eqn.outvars[0].aval.shape))
             if b is not None:
                 a = b
         if a.ty.shape != out_shape and a.ty.rank == 0 and len(out_shape) > 0:
@@ -1055,7 +1099,8 @@ def _lower_reduce(ctx, eqn, args):
     if eqn.primitive.name == "reduce_sum":
         cur = args[0]
         for ax in reversed(axes):
-            cur = ctx.bind(ctx.prim("sum_axis", (cur,), axis=ax))
+            shape = {} if _shows_shape(ctx, cur) else {"shape": cur.ty.shape}
+            cur = ctx.bind(ctx.prim("sum_axis", (cur,), axis=ax, **shape))
         return cur
     raise UnsupportedPrimitive(
         f"{eqn.primitive.name} over axes {axes} of a rank-{rank} array",

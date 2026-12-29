@@ -659,13 +659,21 @@ def _sum_axis_shape(tys, params) -> Type:
     return Type(t.dtype, t.shape[:ax] + t.shape[ax + 1 :])
 
 
+def _sum_axis_lean(args, params) -> str:
+    """`shape`, the operand's, is there when Lean could not tell it from the operand."""
+    s = ""
+    if params.get("shape") is not None:
+        s = f"(s := [{', '.join(_dim_lean(d) for d in params['shape'])}]) "
+    return f"(Tensor.sumAxis {s}⟨{params['axis']}, by simp⟩ {args[0]})"
+
+
 register(
     OpDef(
         "sum_axis",
         "reduce",
         _sum_axis_shape,
-        lambda x, *, axis: np.sum(x, axis=axis),
-        lambda args, params: f"(Tensor.sumAxis ⟨{params['axis']}, by simp⟩ {args[0]})",
+        lambda x, *, axis, shape=None: np.sum(x, axis=axis),
+        _sum_axis_lean,
         note="axis-polymorphic sum along any axis a, with (t.sumAxis a).sum = t.sum",
     )
 )

@@ -563,7 +563,8 @@ class Checker:
         if failed:
             return [self._result(kernel, t, Status.ERROR, failed, module) for t in theorems]
         copy = self.project.auto_check_file(module)
-        copy.write_text(path.read_text() + axioms.query([t.name for t in theorems]))
+        text = path.read_text()
+        copy.write_text(text + axioms.query([t.name for t in theorems]))
         start = time.perf_counter()
         check = self.driver.check_file(copy)
         elapsed = time.perf_counter() - start
@@ -581,6 +582,9 @@ class Checker:
                 detail = "proved, but expect_fail declares it should fail; take it out of expect_fail"
             elif proved:
                 status, detail = Status.PROVED, self._uses_note(kernel, thm)
+            elif rejected := _statement_error(failures, thm, text):
+                # Before `expect_fail`: a claim that Lean never read has not failed.
+                status, detail = Status.ERROR, _explain_rejected(rejected)
             elif thm.name in expected:
                 # No residual goal and no stub: nobody is meant to prove it.
                 status, detail = Status.XFAIL, "failed, as expect_fail declares"
@@ -734,6 +738,31 @@ def _unattributed(check, spans: Mapping[str, tuple[int, int]]):
         d
         for d in check.diagnostics
         if _bad(d) and not any(lo <= d.line <= hi for lo, hi in spans.values())
+    )
+
+
+def _statement_error(failures, thm: LeanTheorem, text: str) -> str | None:
+    """Lean's complaint about the statement itself, if it has one: an error above the first line
+    of the proof. Lean also reports there what a proof left open and a budget it ran out of."""
+    head = f"{thm.statement} := by\n"
+    at = text.find(head)
+    if at < 0:
+        return None
+    proof = text.count("\n", 0, at + len(head)) + 1
+    of_the_proof = ("unsolved goals", "timeout", "maximum recursion depth")
+    for d in failures:
+        if d.severity == "error" and 0 < d.line < proof:
+            if not any(s in d.message for s in of_the_proof):
+                return d.message.strip()
+    return None
+
+
+def _explain_rejected(message: str) -> str:
+    """For a statement that does not typecheck, which no proof can help."""
+    return (
+        "Lean could not read the statement that Noether generated, so nothing was tried:\n"
+        + "\n".join("  " + l for l in message.splitlines()[:4])
+        + "\nThis is a Noether bug, not a failed proof. Please report it with the kernel."
     )
 
 

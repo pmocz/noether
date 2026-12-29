@@ -26,8 +26,9 @@ namespace Noether
 
 /-! ## Shape axis manipulation -/
 
-/-- Remove axis `a` from a shape. -/
-def Shape.removeAxis : (s : Shape) → Fin s.length → Shape
+/-- Remove axis `a` from a shape. Reducible, so that Lean reads `Tensor (removeAxis [m, n] 1)` as
+`Tensor [m]` where it looks for the arithmetic of a `sumAxis` with another tensor. -/
+@[reducible] def Shape.removeAxis : (s : Shape) → Fin s.length → Shape
   | _ :: s, ⟨0, _⟩ => s
   | n :: s, ⟨a + 1, h⟩ => n :: Shape.removeAxis s ⟨a, Nat.lt_of_succ_lt_succ h⟩
 
