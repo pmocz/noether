@@ -1,0 +1,24 @@
+{
+ "cells": 256,
+ "steps": 3200,
+ "runs": [
+  {
+   "solver": "original",
+   "seconds": 19.680274791004194,
+   "max_difference": 0.0,
+   "speedup": 1.0
+  },
+  {
+   "solver": "fused",
+   "seconds": 1.5055810419944464,
+   "max_difference": 0.0004508495330810547,
+   "speedup": 13.071547955288871
+  },
+  {
+   "solver": "fused, 8 slabs",
+   "seconds": 0.6522854579961859,
+   "max_difference": 0.0004513263702392578,
+   "speedup": 30.171260986657273
+  }
+ ]
+}

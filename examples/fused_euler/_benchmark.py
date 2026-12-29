@@ -99,11 +99,11 @@ def difference(a, b):
 class Solvers:
     """Every candidate as a function from primitive state to primitive state, ``steps`` on."""
 
-    def __init__(self, euler2d, get_geometry, n):
+    def __init__(self, euler2d, get_geometry, n):  # both None: all but ``original*``
         self.euler2d, self.n, self.dt = euler2d, n, time_step(n)
         self.lam = self.dt * n
-        self.geometry = get_geometry("cartesian", [1.0, 1.0], [n, n])
-        self.stages = {name: getattr(euler2d, name) for name in STAGES}
+        self.geometry = get_geometry and get_geometry("cartesian", [1.0, 1.0], [n, n])
+        self.stages = {name: getattr(euler2d, name) for name in STAGES if euler2d}
 
     def step(self, state):
         out = self.euler2d.hydro_euler2d_fluxes(

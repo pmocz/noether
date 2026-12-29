@@ -8,6 +8,12 @@ proves in Lean that each faster version computes the same thing over the reals, 
 `adirondax_step` in `fused_euler.py` is a line-by-line copy of adirondax's step. The proofs are about
 the copy; in float64 the two gave identical arrays after 64 steps.
 
+![Density at t = 2 from the original and the fused solver, and their difference](figures/kelvin_helmholtz.png)
+
+The whole Kelvin-Helmholtz run at 256², 3200 steps, takes 19.7 s with the original step, 1.5 s with
+the fused one (13x) and 0.65 s with the fused one on 8 slabs (30x). In float32 the answers end at most
+4.5e-4 apart; nearly all of that is the original's own rounding, as measured below.
+
 ## Speed
 
 Float32 on an Apple M5 Pro CPU, JAX 0.12.1. The reference is adirondax's own function in a
@@ -69,13 +75,10 @@ at speed 1 without pressure on a 2 x 2 grid, with `λ = dt/dx` between 0 and 1:
 * **Division by zero.** The claims use `total=True`: Lean's `x / 0` is `0`, so they say nothing of JAX's
   result where a density reaches zero or a pressure turns negative.
 
-`noether validate` reports a mismatch of 0.002 for `one_long_step_error`. It samples in float32, and that
-gas has no pressure, so the sound speed is the square root of a rounding error. Given the same samples in
-float64, the Lean model's arithmetic and JAX agree exactly.
-
 ## Run it
 
 ```bash
 noether check examples/fused_euler/fused_euler.py
+python examples/fused_euler/_kelvin_helmholtz.py          # the whole run, and the figure
 python examples/fused_euler/_benchmark.py --adirondax /path/to/adirondax
 ```
