@@ -577,6 +577,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     santa/ (a fairness guarantee for the Santa Claus Problem),
                     mnist/ (what a 154-byte digit classifier can and cannot see),
                     curve398/ (the symmetries of a 398-byte diffusion model of digits),
+                    alphaevolve/ (4x4 complex matrices multiplied with 48 multiplications),
                     riemann/ (HLLC's consistency and exact contact),
                     accuracy/ (stencils' orders), hamiltonian/ (the leapfrog's exact
                     shadow energy), flax/ (real flax.nnx modules: EMA, GRU/LSTM, LayerNorm, metrics,
