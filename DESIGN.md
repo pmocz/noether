@@ -152,8 +152,13 @@ honest, but it remains trusted code, not verified code.
 
 `noether status` and `noether check --ledger` print a **trust ledger**: admitted theorems,
 unproved obligations, declared failures, domain conditions assumed as hypotheses, results proved
-only at fixed shapes, theorems that may be vacuous, and (`status` only) operations whose NumPy or
-Lean model has no differential test.
+only at fixed shapes, theorems that may be vacuous, axioms beyond Lean's standard three, and
+(`status` only) operations whose NumPy or Lean model has no differential test.
+
+The axioms come from Lean (`noether/lean/axioms.py`): the module that is checked ends with a
+command that logs `collectAxioms` for each theorem, and the proof cache keeps the answer. So a
+lemma's `native_decide`, or an `axiom` in a hand-written proof file, shows up under every theorem
+that uses it, and a theorem with a `sorry` behind it fails.
 
 ---
 

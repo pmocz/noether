@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .lean.axioms import describe
+
 
 class Status(str, Enum):
     PROVED = "proved"  # noether_auto discharged it
@@ -68,6 +70,9 @@ class Result:
     witness_detail: str = ""
     #: What Noether rebuilt while lowering the kernel; see :mod:`noether.ir.idiom`.
     idioms: tuple[str, ...] = ()
+    #: The axioms the proof rests on beyond Lean's standard three, as Lean lists them; ``None``
+    #: when Lean did not say. See :mod:`noether.lean.axioms`.
+    axioms: tuple[str, ...] | None = None
 
     @property
     def vacuous_risk(self) -> bool:
@@ -95,6 +100,9 @@ class Ledger:
     untested_primitives: list[str] = field(default_factory=list)
     unwitnessed: list[str] = field(default_factory=list)
     lean_untested: list[str] = field(default_factory=list)
+    #: What proofs rest on beyond the standard axioms, with the theorems that do.
+    extra_axioms: dict[str, list[str]] = field(default_factory=dict)
+    unread_axioms: list[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -114,6 +122,17 @@ class Ledger:
         if self.admitted:
             lines.append("  ADMITTED    accepted without proof:")
             lines += [f"                {s}" for s in self.admitted]
+        if self.extra_axioms:
+            lines.append(
+                "  AXIOMS      proofs that rest on more than propext, Classical.choice and "
+                "Quot.sound:"
+            )
+            for axiom, labels in self.extra_axioms.items():
+                lines.append(f"                {axiom}")
+                lines += [f"                  {s}" for s in labels]
+        if self.unread_axioms:
+            lines.append("  AXIOMS?     proved, but Lean did not list the axioms:")
+            lines += [f"                {s}" for s in self.unread_axioms]
         if self.unproved:
             lines.append("  UNPROVED    obligations Lean did not discharge:")
             lines += [f"                {s}" for s in self.unproved]
@@ -136,7 +155,10 @@ class Ledger:
             )
             lines.append("                " + ", ".join(self.lean_untested))
         if not (self.admitted or self.unproved or self.unwitnessed):
-            lines.append("  no admitted axioms, no outstanding obligations")
+            if self.extra_axioms or self.unread_axioms:
+                lines.append("  no outstanding obligations")
+            else:
+                lines.append("  no axioms beyond Lean's standard three, no outstanding obligations")
         return "\n".join(lines)
 
 
@@ -156,6 +178,12 @@ def ledger_from(results: Sequence[Result]) -> Ledger:
             led.fixed_shape.append(label)
         if r.vacuous_risk:
             led.unwitnessed.append(label)
+        if r.status.ok and r.axioms is None:
+            led.unread_axioms.append(label)
+        for axiom in r.axioms or () if r.status.ok else ():
+            labels = led.extra_axioms.setdefault(describe(axiom), [])
+            if label not in labels:
+                labels.append(label)
         for sc in r.side_conditions:
             entry = f"{r.kernel}: {sc}"
             if entry not in led.side_conditions:
@@ -190,6 +218,12 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
                     lines.append(f"      | {sl}")
         for note in dict.fromkeys(n for r in group for n in r.idioms):
             lines.append(f"  note: {note}")
+        extra = dict.fromkeys(r.property_name for r in group if r.status.ok and r.axioms)
+        if extra:
+            lines.append(
+                f"  note: axioms beyond Lean's standard three are used for {', '.join(extra)}; "
+                "`--ledger` lists them"
+            )
         lines.append("")
 
     counts: dict[str, int] = {}

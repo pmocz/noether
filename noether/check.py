@@ -15,6 +15,7 @@ from .ir.core import Func
 from .ir.from_jaxpr import _lean_name
 from .ir.guards import sites
 from .ir.inline import inline
+from .lean import axioms
 from .lean.cache import CacheKey, ProofCache, hash_text
 from .lean.driver import LeanDriver
 from .lean.emit import emit_def
@@ -35,6 +36,8 @@ from .witness import search as search_witness
 
 if TYPE_CHECKING:
     from .api import KernelSpec
+
+_RESTS_ON_SORRY = "this proof uses a lemma that is not proved: Lean reports a `sorry` behind it"
 
 _SOURCE_LINE = re.compile(r"^\s*(?:Source:|-- kernel source:) (\S+)$", re.MULTILINE)
 
@@ -494,15 +497,18 @@ class Checker:
             preamble=self.project.read_proof_preamble(module),
         )
         path = self.project.manual_check_file(module)
-        path.write_text(text)
+        path.write_text(text + axioms.query([t.name for t in theorems]))
         start = time.perf_counter()
         check = self.driver.check_file(path)
         per = (time.perf_counter() - start) / len(theorems)
+        rests_on = axioms.read([d.message for d in check.diagnostics])
         unattributed = _unattributed(check, spans)
         results: list[Result] = []
         for thm in theorems:
             failures = _diagnostics_for(check, thm, spans.get(thm.name))
-            if not failures and not unattributed:
+            if axioms.SORRY in rests_on.get(thm.name, ()) and not failures:
+                status, detail = Status.FAILED, _RESTS_ON_SORRY
+            elif not failures and not unattributed:
                 status, detail = Status.PROVED_MANUAL, ""
             else:
                 status = Status.FAILED
@@ -510,7 +516,11 @@ class Checker:
                     self.project.proof_file(module),
                     _explain(failures or unattributed, thm).rsplit("\n", 1)[0],
                 )
-            results.append(self._result(kernel, thm, status, detail, module, duration=per))
+            results.append(
+                self._result(
+                    kernel, thm, status, detail, module, duration=per, rests_on=rests_on.get(thm.name)
+                )
+            )
         return results
 
     # ------------------------------------------------------------------
@@ -544,6 +554,7 @@ class Checker:
                         "failed, as expect_fail declares" if t.name in expected else "",
                         module,
                         cached=True,
+                        rests_on=cached[t.name].get("axioms"),
                     )
                     for t in theorems
                 ]
@@ -551,16 +562,20 @@ class Checker:
         failed = self._prepare(theorems)
         if failed:
             return [self._result(kernel, t, Status.ERROR, failed, module) for t in theorems]
+        copy = self.project.auto_check_file(module)
+        copy.write_text(path.read_text() + axioms.query([t.name for t in theorems]))
         start = time.perf_counter()
-        check = self.driver.check_file(path)
+        check = self.driver.check_file(copy)
         elapsed = time.perf_counter() - start
         per = elapsed / max(len(theorems), 1)
+        rests_on = axioms.read([d.message for d in check.diagnostics])
 
         unattributed = _unattributed(check, spans)
         results: list[Result] = []
         for thm in theorems:
             failures = _diagnostics_for(check, thm, spans.get(thm.name))
-            proved = not failures and not unattributed
+            unfinished = axioms.SORRY in rests_on.get(thm.name, ())
+            proved = not failures and not unattributed and not unfinished
             if proved and thm.name in expected:
                 status = Status.XPASS
                 detail = "proved, but expect_fail declares it should fail; take it out of expect_fail"
@@ -578,6 +593,8 @@ class Checker:
                     "check whether the property actually holds."
                 )
                 self._write_stub(module, thm)
+            elif unfinished and not failures and not unattributed:
+                status, detail = Status.FAILED, _RESTS_ON_SORRY
             else:
                 status = Status.FAILED
                 detail = _explain(failures or unattributed, thm, self._residual(thm))
@@ -588,9 +605,12 @@ class Checker:
                     )
                 self._write_stub(module, thm)
             if self.cache is not None:
-                self.cache.put(keys[thm.name], {"ok": proved})
+                entry = {"ok": proved, "axioms": rests_on.get(thm.name)}
+                self.cache.put(keys[thm.name], entry)
             results.append(
-                self._result(kernel, thm, status, detail, module, duration=per)
+                self._result(
+                    kernel, thm, status, detail, module, duration=per, rests_on=rests_on.get(thm.name)
+                )
             )
         return results
 
@@ -633,6 +653,7 @@ class Checker:
         *,
         cached: bool = False,
         duration: float = 0.0,
+        rests_on: Sequence[str] | None = None,
     ) -> Result:
         o = thm.obligation
         found = search_witness(o, explicit=getattr(kernel, "witnesses", ()))
@@ -653,6 +674,7 @@ class Checker:
             witnessed=found.found,
             witness_detail=found.detail,
             idioms=o.func.idioms,
+            axioms=None if rests_on is None else tuple(rests_on),
         )
 
 

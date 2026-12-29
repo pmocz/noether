@@ -143,8 +143,11 @@ conditions alike, and reports a proof it can't find one for as `?`, possibly
 vacuous, not `✓`. Supply a witness with `prove(..., witness={...})` when the
 search misses one.
 
-`noether status` prints the full ledger — admitted axioms, domain hypotheses,
-unproved obligations, fixed-shape-only results, possibly vacuous theorems.
+`noether status` prints the full ledger — admitted theorems, domain hypotheses,
+unproved obligations, fixed-shape-only results, possibly vacuous theorems, and any
+axiom a proof uses beyond Lean's standard three. Lean itself lists the axioms. The one
+source of others here is `native_decide`, in the bounds on the neural PDE solvers in
+`examples/pinn`: it trusts Lean's compiler as well as its kernel.
 Nothing hides behind the tick.
 
 ---

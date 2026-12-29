@@ -146,6 +146,13 @@ class LeanProject:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
+    def auto_check_file(self, module: str) -> Path:
+        """Where a module's generated theorems are checked: a copy of the generated file, which
+        also asks Lean for their axioms. The committed file has only the theorems."""
+        path = self.root / ".lake" / "noether" / f"{module}.lean"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     def append_stub(self, module: str, name: str, stmt_hash: str, body: str) -> Path:
         """Add a proof stub, creating the file if needed.  Never overwrites."""
         self.ensure_dirs()
