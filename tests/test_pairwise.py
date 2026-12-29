@@ -138,3 +138,24 @@ def test_a_definition_lean_cannot_read_is_an_error(tmp_path, monkeypatch, declar
     assert result.status is Status.ERROR
     assert "could not read a definition" in result.detail and not stubs
     assert not ProofCache(tmp_path / "cache.json").entries
+
+
+def test_a_split_has_the_size_jax_gives_it():
+    """`jnp.split` into three of `3*n`: the last piece has size `n`, not `3*n - 2*n`, which Lean
+    does not take for `n` when the pieces are combined."""
+    from noether.ir.from_jaxpr import lower_closed_jaxpr
+    from noether.lean.emit import emit_def
+
+    def gates(x):
+        a, b, c = jnp.split(x, 3)
+        return a * b + c
+
+    (n,) = jax.export.symbolic_shape("n")
+    closed = jax.make_jaxpr(gates)(jax.ShapeDtypeStruct((3 * n,), jnp.float32))
+    text = emit_def(lower_closed_jaxpr(closed, "gates"))
+    assert text.count("(m := n)") == 3
+    x = np.arange(6, dtype=np.float32)
+    from noether.ir.interp import eval_func
+
+    func = lower_closed_jaxpr(jax.make_jaxpr(gates)(x), "gates")
+    np.testing.assert_allclose(eval_func(func, [x], {}), gates(x))

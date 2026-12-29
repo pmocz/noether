@@ -1023,12 +1023,17 @@ def _lower_split(ctx, eqn, args):
     out, start = [], 0
     for size, var in zip(eqn.params["sizes"], eqn.outvars):
         stop = start + size
-        # The piece's type is the jaxpr's: the slice rule's `limit - start` would read `2*n - n`
+        # The piece's type and size are the jaxpr's: the slice rule's `limit - start` would read `2*n - n`
         # where JAX has already simplified it to `n`.
         piece = Prim(
             "slice",
             (x,),
-            {"start": from_jax_shape((start,)), "limit": from_jax_shape((stop,)), "stride": (1,)},
+            {
+                "start": from_jax_shape((start,)),
+                "limit": from_jax_shape((stop,)),
+                "stride": (1,),
+                "size": from_jax_shape((size,))[0],
+            },
             type_of(var.aval),
         )
         out.append(ctx.bind(piece))
