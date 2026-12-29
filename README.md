@@ -596,6 +596,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     equinox/ (equinox.Module models as arguments), leanncd/ (adjoints, checkpoints,
                     rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
                     with an unconverged solver, and a certified neural flux limiter),
+                    barnes_hut/ (exact gravity keeps a galaxy at rest; the tree shortcut does not),
                     turbulence/ (a neural subgrid closure that is stable for all weights)
 ```
 
