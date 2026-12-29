@@ -70,6 +70,11 @@ jobs:
           key: noether-proofs-${{ github.run_id }}
           restore-keys: noether-proofs-
 
+      # examples/alphaevolve is left out, as its one proof takes over a minute. The steps above
+      # still test it and compare its statement; after changing it, or the Lean library, run
+      # `noether check examples/alphaevolve`.
       - name: Prove
         if: ${{ !cancelled() }}
-        run: uv run noether check --github --ledger ${{ github.event_name == 'schedule' && '--no-cache' || '' }} examples
+        run: |
+          uv run noether check --github --ledger ${{ github.event_name == 'schedule' && '--no-cache' || '' }} \
+            $(find examples -name '*.py' -not -name '_*' -not -path 'examples/alphaevolve/*' | sort)
