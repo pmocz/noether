@@ -615,23 +615,6 @@ register(
 )
 
 
-def _squeeze_shape(tys, params) -> Type:
-    axes = set(params["dimensions"])
-    sh = tuple(d for i, d in enumerate(tys[0].shape) if i not in axes)
-    return Type(tys[0].dtype, sh)
-
-
-register(
-    OpDef(
-        "squeeze",
-        "structural",
-        _squeeze_shape,
-        lambda x, *, dimensions: np.squeeze(x, axis=tuple(dimensions)),
-        lambda args, params: f"(Tensor.squeeze {args[0]})",
-    )
-)
-
-
 def _sum0_shape(tys, params) -> Type:
     (t,) = tys
     if t.rank < 2:

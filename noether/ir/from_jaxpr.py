@@ -551,9 +551,7 @@ def _lower_reshape(ctx, eqn, args):
     if x.ty.rank == 0 and _is_unit_shape(new):
         return x
     if _is_unit_shape(x.ty.shape) and _erase_units(new) == ():
-        if x.ty.rank == 1:
-            return ctx.prim("get", (x,), index=0)
-        return ctx.prim("squeeze", (x,), dimensions=tuple(range(x.ty.rank)))
+        return _drop_axes(ctx, x, range(x.ty.rank))
     from .shapes import dim_mul
 
     if eqn.params.get("dimensions") is None:
@@ -752,9 +750,55 @@ def _lower_transpose(ctx, eqn, args):
 def _lower_squeeze(ctx, eqn, args):
     if args[0].ty.shape == _erase_units(from_jax_shape(eqn.outvars[0].aval.shape)):
         return args[0]  # the squeezed axes were already dropped
-    if args[0].ty.rank == 1 and _is_unit_shape(args[0].ty.shape):
-        return ctx.prim("get", args, index=0)
-    return ctx.prim("squeeze", args, dimensions=tuple(eqn.params["dimensions"]))
+    _require_all_axes(eqn, args, "squeeze")
+    return _drop_axes(ctx, args[0], [int(d) for d in eqn.params["dimensions"]])
+
+
+def _drop_axes(ctx, x: Expr, axes) -> Expr:
+    """``x`` without its size-1 ``axes``. At a fixed shape JAX traces ``u[k]`` as a slice of
+    length one and a squeeze: that is row ``k`` of ``u``, however many slices led there."""
+    sizes, starts = x.ty.shape, [0] * x.ty.rank
+    while isinstance(held := _bound_value(ctx, x), Prim) and held.op == "slice":
+        if not all(isinstance(lo, int) for lo in held.params["start"]):
+            break
+        starts = [a + b for a, b in zip(starts, held.params["start"])]
+        x = held.args[0]
+    axes = set(axes)
+    kept = [(starts[i], sizes[i]) for i in range(len(sizes)) if i not in axes]
+    for dropped, axis in enumerate(sorted(axes)):
+        x = _entry(ctx, x, axis - dropped, starts[axis])
+    limits = tuple(dim_add(lo, size) for lo, size in kept)
+    return _cut(ctx, x, tuple(lo for lo, _ in kept), limits) if kept else x
+
+
+def _entry(ctx, x: Expr, axis: int, k: int) -> Expr:
+    """``x`` at index ``k`` of ``axis``."""
+    if x.ty.rank == 1:
+        return ctx.prim("get", (x,), index=k)
+    if axis > 1:
+        raise UnsupportedPrimitive(
+            f"indexing axis {axis} of a rank-{x.ty.rank} array",
+            hint="a constant index is modelled on the first two axes (U[k] and U[:, k])",
+        )
+    return ctx.prim("take", (x,), axis=axis, index=k)
+
+
+def _cut(ctx, x: Expr, start, limit) -> Expr:
+    """``x[start:limit]``, one axis at a time: `Tensor.slice0` and `slice1` cut one axis each, so
+    a corner of a grid is two cuts."""
+    dims = x.ty.shape
+    for axis in reversed(range(len(dims))):
+        if start[axis] != 0 or limit[axis] != dims[axis]:
+            now = x.ty.shape
+            x = ctx.prim(
+                "slice",
+                (x,),
+                start=tuple(start[i] if i == axis else 0 for i in range(len(dims))),
+                limit=tuple(limit[i] if i == axis else d for i, d in enumerate(now)),
+                stride=(1,) * len(dims),
+                axis=axis,
+            )
+    return x
 
 
 @handler("concatenate")
@@ -821,6 +865,8 @@ def _lower_slice(ctx, eqn, args):
     limit = from_jax_shape(eqn.params["limit_indices"])
     shape = args[0].ty.shape
     changed = [i for i, (lo, hi, d) in enumerate(zip(start, limit, shape)) if lo != 0 or hi != d]
+    if len(shape) > 1 and len(changed) != 1 and all(int(s) == 1 for s in strides):
+        return _cut(ctx, args[0], start, limit)
     axis = changed[0] if len(changed) == 1 else (0 if len(shape) == 1 else None)
     return ctx.prim(
         "slice",
@@ -1208,6 +1254,8 @@ def _lower_call(ctx, eqn, args):
     # contain `mod(-k, n)`; lowering it literally yields a true but unprovable
     # theorem, so we rebuild the shift instead.  See noether/ir/idiom.py.
     rolled = match_roll(eqn, inner)
+    if rolled and args[0].ty.rank == 0:
+        return args[0]  # one number, lowered without its size-1 axes: every shift is the identity
     params = rolled and _roll_params(rolled.shift, rolled.axis, args[0].ty.rank)
     if params is not None:
         ctx.note_idiom(idiom.describe("jnp.roll"))

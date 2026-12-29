@@ -73,12 +73,14 @@ def validate(
     count = 0
     skipped = 0
     chaotic = 0
+    rounding = 0
+    x64 = bool(jax.config.jax_enable_x64)
     flat_spec_list = list(flatten_specs(specs).values())
     order = list(specs)
     for size in sizes:
         env = {d: size for d in dims}
         for _ in range(trials):
-            flat_args = [_sample(s, env, rng) for s in flat_spec_list]
+            flat_args = [_sample(s, env, rng, x64) for s in flat_spec_list]
             kw_args = unflatten_dynamic(specs, [jnp.asarray(a) for a in flat_args])
             jax_args = [kw_args[k] for k in order]
             try:
@@ -120,10 +122,15 @@ def validate(
             if any(_growth(flat_args, w) > growth_limit for w in want_leaves):
                 chaotic += 1
                 continue
-            for got, want in zip(got_leaves, want_leaves):
-                scale = max(1.0, float(np.max(np.abs(want))) if want.size else 1.0)
-                err = float(np.max(np.abs(got - want))) / scale if want.size else 0.0
-                worst = max(worst, err)
+            err = _gap(got_leaves, want_leaves)
+            if err > atol and not x64:
+                # An ill-conditioned input magnifies float32 rounding past the tolerance. A
+                # lowering that is wrong is wrong in float64 too.
+                precise = _float64_gap(fn, func, specs, flat_args, env)
+                if precise <= atol:
+                    rounding += 1
+                    err = precise
+            worst = max(worst, err)
             count += 1
 
     notes = []
@@ -134,6 +141,8 @@ def validate(
             f"{chaotic} skipped (trajectory grew by more than {growth_limit:g}x; "
             "float noise, not signal)"
         )
+    if rounding:
+        notes.append(f"{rounding} compared in float64 (float32 rounding was above {atol:g})")
 
     if count == 0:
         return ValidationReport(
@@ -165,10 +174,37 @@ def _growth(args, want) -> float:
     return scale_out / scale_in
 
 
-def _sample(spec: ArraySpec, env: Mapping[str, int], rng) -> np.ndarray:
+def _gap(got: Sequence[np.ndarray], want: Sequence[np.ndarray]) -> float:
+    """The largest difference, relative to the size of each output where that is above 1."""
+    worst = 0.0
+    for g, w in zip(got, want):
+        if w.size:
+            worst = max(worst, float(np.max(np.abs(g - w))) / max(1.0, float(np.max(np.abs(w)))))
+    return worst
+
+
+def _float64_gap(fn, func, specs, flat_args, env) -> float:
+    """The gap at the same inputs with JAX in float64; infinite where that cannot be had."""
+    import jax
+    import jax.numpy as jnp
+
+    args = [a.astype(np.float64) if a.dtype.kind == "f" else a for a in flat_args]
+    try:
+        with jax.enable_x64(True):
+            kw = unflatten_dynamic(specs, [jnp.asarray(a) for a in args])
+            want = [np.asarray(x) for x in jax.tree_util.tree_leaves(fn(*[kw[k] for k in specs]))]
+        got = eval_func(func, args, env)
+    except Exception:  # noqa: BLE001 - a kernel that insists on float32 keeps its float32 gap
+        return float("inf")
+    if not all(np.all(np.isfinite(w)) for w in want):
+        return float("inf")
+    return _gap([np.asarray(g) for g in (got if isinstance(got, tuple) else (got,))], want)
+
+
+def _sample(spec: ArraySpec, env: Mapping[str, int], rng, x64: bool = False) -> np.ndarray:
     shape = tuple(d if isinstance(d, int) else d.eval(env) for d in spec.shape)
     if spec.dtype == "real":
-        return rng.normal(size=shape).astype(np.float32)
+        return np.asarray(rng.normal(size=shape), np.float64 if x64 else np.float32)
     if spec.dtype == "int":
         return rng.integers(0, 4, size=shape).astype(np.int32)
     return rng.integers(0, 2, size=shape).astype(bool)

@@ -127,3 +127,14 @@ def test_lean_adds_a_later_axis_sum_to_a_tensor():
     result = LeanDriver(project).check_file(path)
     path.unlink()
     assert result.ok, result.diagnostics
+
+
+@pytest.mark.parametrize("declared", [{}, {"expect_fail": ["no_net_force"]}])
+def test_a_definition_lean_cannot_read_is_an_error(tmp_path, monkeypatch, declared):
+    """A claim about a definition that Lean rejected has not failed either, on any run."""
+    broken = CheckResult(False, (Diagnostic("error", 2, 0, "type mismatch"),), "", "")
+    monkeypatch.setattr(Unreadable, "check_file", lambda self, path: broken)
+    result, stubs = check(tmp_path, "", **declared)
+    assert result.status is Status.ERROR
+    assert "could not read a definition" in result.detail and not stubs
+    assert not ProofCache(tmp_path / "cache.json").entries

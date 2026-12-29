@@ -78,7 +78,7 @@ ROUNDED_OPS = frozenset({"add", "sub", "mul", "div", "sqrt"})
 EXACT_OPS = frozenset(
     {
         "neg", "abs", "max", "min", "sign", "roll", "rev", "replicate", "select", "identity",
-        "squeeze", "transpose", "rows", "cols", "slice", "concatenate", "get", "of_bool",
+        "transpose", "rows", "cols", "slice", "concatenate", "get", "of_bool",
         "eq", "ne", "lt", "le", "gt", "ge", "and", "or",
     }
 )

@@ -495,9 +495,9 @@ set_option maxRecDepth 8000
   let t1 : ℝ := ((3 : ℝ) - lx)
   let t2 : ℝ := (t0 * t1)
   let t3 : Tensor [1] := (Tensor.slice rho 1 (m := 1))
-  let t4 : ℝ := (Tensor.get t3 0)
+  let t4 : ℝ := (Tensor.get rho 1)
   let t5 : Tensor [1] := (Tensor.slice rho 0 (m := 1))
-  let t6 : ℝ := (Tensor.get t5 0)
+  let t6 : ℝ := (Tensor.get rho 0)
   let t7 : ℝ := (t4 - t6)
   let t8 : ℝ := (t2 * t7)
   t8

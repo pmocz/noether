@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-CACHE_VERSION = 3  # entries record the axioms of each proof
+CACHE_VERSION = 4  # an error is not recorded as a failure
 
 
 @dataclass(frozen=True)
