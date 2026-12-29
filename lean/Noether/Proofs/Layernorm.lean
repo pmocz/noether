@@ -13,9 +13,9 @@ open Noether Noether.Tensor
 
 namespace Noether.Generated
 
--- noether: layernorm_scale_invariant_without_eps stmt-hash=441e28f85d99
+-- noether: layernorm_scale_invariant_without_eps stmt-hash=071cbca6a66d
 theorem layernorm_scale_invariant_without_eps {n : ℕ} (x : Tensor [n]) (eps : ℝ) (c : ℝ) (hyp0 : eps = (0 : ℝ)) (hyp1 : c > (0 : ℝ)) (hdom0 : ((Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) ((Tensor.replicate c) * x))) - ((Tensor.mean ((Tensor.replicate c) * x)) ^ (2 : ℕ)))) + eps))) ≠ 0) (hdom1 : (((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) ((Tensor.replicate c) * x))) - ((Tensor.mean ((Tensor.replicate c) * x)) ^ (2 : ℕ)))) + eps)) ≥ 0) (hdom2 : ((Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))) ≠ 0) (hdom3 : (((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps)) ≥ 0) :
-    ((((Tensor.replicate c) * x) - (Tensor.replicate (Tensor.mean ((Tensor.replicate c) * x)))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) ((Tensor.replicate c) * x))) - ((Tensor.mean ((Tensor.replicate c) * x)) ^ (2 : ℕ)))) + eps))))) = ((x - (Tensor.replicate (Tensor.mean x))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))))) := by
+    (((((Tensor.replicate c) * x) - (Tensor.replicate (Tensor.mean ((Tensor.replicate c) * x)))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) ((Tensor.replicate c) * x))) - ((Tensor.mean ((Tensor.replicate c) * x)) ^ (2 : ℕ)))) + eps))))) : Tensor [n]) = (((x - (Tensor.replicate (Tensor.mean x))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))))) : Tensor [n]) := by
   subst hyp0
   simp only [noether_simp]
   have hw := Tensor.var_nonneg x

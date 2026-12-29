@@ -23,9 +23,9 @@ theorem attention_output_within_values_box {L d e : ℕ} (q : Tensor [d]) (k : T
     (Tensor.softmax_sum s ⟨((0 : Fin (L + 1)), ())⟩) hyp0 j
 
 
--- noether: attention_key_bias_is_irrelevant stmt-hash=16d3d0d746fd
+-- noether: attention_key_bias_is_irrelevant stmt-hash=8ffd7628419a
 theorem attention_key_bias_is_irrelevant {L d e : ℕ} (q : Tensor [d]) (k : Tensor [(L + 1), d]) (v : Tensor [(L + 1), e]) (lo : ℝ) (hi : ℝ) (b : Tensor [d]) (hdom0 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp ((Tensor.matvec (k + (Tensor.rows b)) (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))) - (Tensor.replicate (Tensor.maximum (Tensor.matvec (k + (Tensor.rows b)) (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))))))) : Tensor [(L + 1)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))) : Tensor [d]) i ≠ 0) (hdom2 : (((d : ℕ) : ℝ)) ≥ 0) (hdom3 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp ((Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))) - (Tensor.replicate (Tensor.maximum (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))))))) : Tensor [(L + 1)]) i ≠ 0) :
-    (Tensor.matvec (Tensor.transpose v) (attention_key_bias_is_irrelevant_custom_jvp_call (Tensor.matvec (k + (Tensor.rows b)) (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) = (Tensor.matvec (Tensor.transpose v) (attention_key_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) := by
+    ((Tensor.matvec (Tensor.transpose v) (attention_key_bias_is_irrelevant_custom_jvp_call (Tensor.matvec (k + (Tensor.rows b)) (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) : Tensor [e]) = ((Tensor.matvec (Tensor.transpose v) (attention_key_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) : Tensor [e]) := by
   simp only [attention_key_bias_is_irrelevant_custom_jvp_call, Tensor.softmax_sub_const,
     Tensor.matvec_add_rows, Tensor.softmax_add_const]
 

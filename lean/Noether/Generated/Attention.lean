@@ -17,6 +17,24 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
+
+@[noether_simp] noncomputable def attention_output_within_values_box_custom_jvp_call {L : ℕ} (x : Tensor [(L + 1)]) : Tensor [(L + 1)] :=
+  let t0 : ℝ := (Tensor.maximum x)
+  let t1 : Tensor [(L + 1)] := (x - (Tensor.replicate t0))
+  let t2 : Tensor [(L + 1)] := (Tensor.map Real.exp t1)
+  let t3 : ℝ := (Tensor.sum t2)
+  let t4 : Tensor [(L + 1)] := (t2 / (Tensor.replicate t3))
+  t4
+
+@[noether_simp] noncomputable def attention_key_bias_is_irrelevant_custom_jvp_call {L : ℕ} (x : Tensor [(L + 1)]) : Tensor [(L + 1)] :=
+  let t0 : ℝ := (Tensor.maximum x)
+  let t1 : Tensor [(L + 1)] := (x - (Tensor.replicate t0))
+  let t2 : Tensor [(L + 1)] := (Tensor.map Real.exp t1)
+  let t3 : ℝ := (Tensor.sum t2)
+  let t4 : Tensor [(L + 1)] := (t2 / (Tensor.replicate t3))
+  t4
 
 
 end Noether.Generated

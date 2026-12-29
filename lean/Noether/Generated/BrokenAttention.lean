@@ -17,6 +17,8 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 @[noether_simp] noncomputable def broken_attention_value_bias_is_irrelevant_custom_jvp_call {L : ℕ} (x : Tensor [(L + 1)]) : Tensor [(L + 1)] :=
   let t0 : ℝ := (Tensor.maximum x)
@@ -33,7 +35,7 @@ set_option maxHeartbeats 1000000
     Side condition: sqrt: argument is non-negative
 -/
 theorem broken_attention_value_bias_is_irrelevant {L d e : ℕ} (q : Tensor [d]) (k : Tensor [(L + 1), d]) (v : Tensor [(L + 1), e]) (c : Tensor [e]) (hdom0 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp ((Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))) - (Tensor.replicate (Tensor.maximum (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))))))) : Tensor [(L + 1)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))) : Tensor [d]) i ≠ 0) (hdom2 : (((d : ℕ) : ℝ)) ≥ 0) :
-    (Tensor.matvec (Tensor.transpose (v + (Tensor.rows c))) (broken_attention_value_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) = (Tensor.matvec (Tensor.transpose v) (broken_attention_value_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) := by
+    ((Tensor.matvec (Tensor.transpose (v + (Tensor.rows c))) (broken_attention_value_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) : Tensor [e]) = ((Tensor.matvec (Tensor.transpose v) (broken_attention_value_bias_is_irrelevant_custom_jvp_call (Tensor.matvec k (q / (Tensor.replicate (Real.sqrt ((d : ℕ) : ℝ))))))) : Tensor [e]) := by
   noether_auto
 
 

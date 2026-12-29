@@ -17,6 +17,8 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 /-- `running_mean_past_warmup`
     Source: examples/flax/broken.py
@@ -25,7 +27,7 @@ set_option maxHeartbeats 1000000
     Side condition: div: denominator is nonzero
 -/
 theorem broken_ema_update_running_mean_past_warmup {n : ℕ} (avg : Tensor [n]) (param : Tensor [n]) (decay : ℝ) (count : ℝ) (hyp0 : decay = ((1000 : ℝ) / 1001)) (hyp1 : count ≥ (1000 : ℝ)) (hdom0 : (((1 : ℝ) + ((count + (1 : ℝ)) * (decay / (((1 : ℝ) - decay) * (1000 : ℝ)))))) ≠ 0) (hdom1 : ((((1 : ℝ) - decay) * (1000 : ℝ))) ≠ 0) (hdom2 : ∀ i, ((Tensor.replicate (count + (2 : ℝ))) : Tensor [n]) i ≠ 0) :
-    (((Tensor.replicate ((1 : ℝ) - (max ((1 : ℝ) - decay) ((1 : ℝ) / ((1 : ℝ) + ((count + (1 : ℝ)) * (decay / (((1 : ℝ) - decay) * (1000 : ℝ))))))))) * avg) + ((Tensor.replicate ((1 : ℝ) - ((1 : ℝ) - (max ((1 : ℝ) - decay) ((1 : ℝ) / ((1 : ℝ) + ((count + (1 : ℝ)) * (decay / (((1 : ℝ) - decay) * (1000 : ℝ)))))))))) * param)) = ((((Tensor.replicate (count + (1 : ℝ))) * avg) + param) / (Tensor.replicate (count + (2 : ℝ)))) := by
+    ((((Tensor.replicate ((1 : ℝ) - (max ((1 : ℝ) - decay) ((1 : ℝ) / ((1 : ℝ) + ((count + (1 : ℝ)) * (decay / (((1 : ℝ) - decay) * (1000 : ℝ))))))))) * avg) + ((Tensor.replicate ((1 : ℝ) - ((1 : ℝ) - (max ((1 : ℝ) - decay) ((1 : ℝ) / ((1 : ℝ) + ((count + (1 : ℝ)) * (decay / (((1 : ℝ) - decay) * (1000 : ℝ)))))))))) * param)) : Tensor [n]) = (((((Tensor.replicate (count + (1 : ℝ))) * avg) + param) / (Tensor.replicate (count + (2 : ℝ)))) : Tensor [n]) := by
   noether_auto
 
 

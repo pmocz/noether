@@ -28,8 +28,8 @@ theorem softmax_entries_in_unit_interval {n : ℕ} (x : Tensor [(n + 1)]) (c : �
   exact Tensor.softmax_mem x i
 
 
--- noether: softmax_shift_invariant stmt-hash=ce545ee6901d
+-- noether: softmax_shift_invariant stmt-hash=de2f24389beb
 theorem softmax_shift_invariant {n : ℕ} (x : Tensor [(n + 1)]) (c : ℝ) (hdom0 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp ((x + (Tensor.replicate c)) - (Tensor.replicate (Tensor.maximum (x + (Tensor.replicate c)))))))) : Tensor [(n + 1)]) i ≠ 0) (hdom1 : ∀ i, ((Tensor.replicate (Tensor.sum (Tensor.map Real.exp (x - (Tensor.replicate (Tensor.maximum x)))))) : Tensor [(n + 1)]) i ≠ 0) :
-    (softmax_shift_invariant_custom_jvp_call (x + (Tensor.replicate c))) = (softmax_shift_invariant_custom_jvp_call x) := by
+    ((softmax_shift_invariant_custom_jvp_call (x + (Tensor.replicate c))) : Tensor [(n + 1)]) = ((softmax_shift_invariant_custom_jvp_call x) : Tensor [(n + 1)]) := by
   simp only [softmax_shift_invariant_custom_jvp_call, Tensor.softmax_sub_const, Tensor.softmax_add_const]
 

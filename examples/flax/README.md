@@ -38,6 +38,18 @@ gru_over_sequence
 `(∀ n t m)` means the proof covers every hidden size, every sequence length and every input
 size. It also covers every value of every weight, including the ones your training run produces.
 
+## Running it
+
+`ema.py` and `broken.py` use `nnx.EMA`'s `warmup_steps`, which is on Flax's main branch and in no
+release up to 0.12.12. The statements and proofs here were last checked with JAX 0.12.1 and this
+commit:
+
+```
+pip install "flax @ git+https://github.com/google/flax@0cd5f1fae8df4b72833ecb2d3d8ab966ac62a811"
+```
+
+Noether's CI does not install Flax, so it does not check these examples.
+
 ## What is proved
 
 | file | module | theorem | how |
@@ -91,7 +103,7 @@ The `0 +` terms are the metric's freshly reset state, and the hypothesis is the 
 LayerNorm scale invariance with `eps > 0`, a GRU landing in the box from anywhere, a bounded
 LSTM cell state, EMA warmup acting as a running mean after warmup, a value bias being as
 irrelevant to attention as a key bias, and softmax summing to 1 for a possibly empty vector.
-`noether check` fails on all six. `python examples/flax/broken.py` prints a counterexample for each, computed by the
+Each is declared with `expect_fail`, so `noether check` expects all six to fail. `python examples/flax/broken.py` prints a counterexample for each, computed by the
 real modules. So the failures are false statements, not a weak prover. For the LayerNorm claim,
 the leftover goal shows exactly why: `c²·var + eps` sits under the square root where
 `c²·(var + eps)` would be needed.

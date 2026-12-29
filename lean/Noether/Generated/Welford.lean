@@ -17,6 +17,68 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
+
+@[noether_simp] noncomputable def _where (condition : Bool) (x : ℝ) (y : ℝ) : ℝ :=
+  let t0 : ℝ := (if condition then x else y)
+  t0
+
+@[noether_simp] noncomputable def _var {n : ℕ} (a : Tensor [n]) (correction : ℝ) : ℝ :=
+  let t0 : ℝ := ((n : ℕ) : ℝ)
+  let t1 : ℝ := t0
+  let t2 : ℝ := (Tensor.sum a)
+  let t3 : ℝ := (Tensor.mean a)
+  let t4 : Tensor [n] := (a - (Tensor.replicate t3))
+  let t5 : Tensor [n] := (Tensor.map (fun x => x ^ (2 : ℕ)) t4)
+  let t6 : ℝ := ((n : ℕ) : ℝ)
+  let t7 : ℝ := t6
+  let t8 : ℝ := correction
+  let t9 : ℝ := (t7 - t8)
+  let t10 : ℝ := (Tensor.sum t5)
+  let t11 : ℝ := (t10 / t9)
+  let t12 : Bool := (decide (t9 > (0 : ℝ)))
+  let t13 : ℝ := (_where t12 t11 Noether.nan)
+  t13
+
+@[noether_simp] noncomputable def _var_2 {m : ℕ} (a : Tensor [m]) (correction : ℝ) : ℝ :=
+  let t0 : ℝ := ((m : ℕ) : ℝ)
+  let t1 : ℝ := t0
+  let t2 : ℝ := (Tensor.sum a)
+  let t3 : ℝ := (Tensor.mean a)
+  let t4 : Tensor [m] := (a - (Tensor.replicate t3))
+  let t5 : Tensor [m] := (Tensor.map (fun x => x ^ (2 : ℕ)) t4)
+  let t6 : ℝ := ((m : ℕ) : ℝ)
+  let t7 : ℝ := t6
+  let t8 : ℝ := correction
+  let t9 : ℝ := (t7 - t8)
+  let t10 : ℝ := (Tensor.sum t5)
+  let t11 : ℝ := (t10 / t9)
+  let t12 : Bool := (decide (t9 > (0 : ℝ)))
+  let t13 : ℝ := (_where t12 t11 Noether.nan)
+  t13
+
+@[noether_simp] noncomputable def _var_3 {m n : ℕ} (a : Tensor [(n + m)]) (correction : ℝ) : ℝ :=
+  let t0 : ℝ := (((n + m) : ℕ) : ℝ)
+  let t1 : ℝ := t0
+  let t2 : ℝ := (Tensor.sum a)
+  let t3 : ℝ := (Tensor.mean a)
+  let t4 : Tensor [(n + m)] := (a - (Tensor.replicate t3))
+  let t5 : Tensor [(n + m)] := (Tensor.map (fun x => x ^ (2 : ℕ)) t4)
+  let t6 : ℝ := (((n + m) : ℕ) : ℝ)
+  let t7 : ℝ := t6
+  let t8 : ℝ := correction
+  let t9 : ℝ := (t7 - t8)
+  let t10 : ℝ := (Tensor.sum t5)
+  let t11 : ℝ := (t10 / t9)
+  let t12 : Bool := (decide (t9 > (0 : ℝ)))
+  let t13 : ℝ := (_where t12 t11 Noether.nan)
+  t13
+
+@[noether_simp] noncomputable def _std {m n : ℕ} (a : Tensor [(n + m)]) (correction : ℝ) : ℝ :=
+  let t0 : ℝ := (_var_3 a correction)
+  let t1 : ℝ := (Real.sqrt t0)
+  t1
 
 
 end Noether.Generated

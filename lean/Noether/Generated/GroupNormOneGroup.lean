@@ -17,6 +17,8 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
 
 /-- `is_layer_norm`
     Source: examples/flax/groupnorm.py
@@ -26,7 +28,7 @@ set_option maxHeartbeats 1000000
     Side condition: sqrt: argument is non-negative
 -/
 theorem group_norm_one_group_is_layer_norm {n : ℕ} (x : Tensor [n]) (eps : ℝ) (hyp0 : eps > (0 : ℝ)) (hdom0 : ∀ i, ((Tensor.map Real.sqrt ((Tensor.replicate (max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ))))) + (Tensor.replicate eps))) : Tensor [n]) i ≠ 0) (hdom1 : ∀ i, (((Tensor.replicate (max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ))))) + (Tensor.replicate eps)) : Tensor [n]) i ≥ 0) (hdom2 : ((Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))) ≠ 0) (hdom3 : (((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps)) ≥ 0) :
-    ((x - (Tensor.replicate (Tensor.mean x))) * ((Tensor.replicate (1 : ℝ)) / (Tensor.map Real.sqrt ((Tensor.replicate (max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ))))) + (Tensor.replicate eps))))) = ((x - (Tensor.replicate (Tensor.mean x))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))))) := by
+    (((x - (Tensor.replicate (Tensor.mean x))) * ((Tensor.replicate (1 : ℝ)) / (Tensor.map Real.sqrt ((Tensor.replicate (max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ))))) + (Tensor.replicate eps))))) : Tensor [n]) = (((x - (Tensor.replicate (Tensor.mean x))) * (Tensor.replicate ((1 : ℝ) / (Real.sqrt ((max (0 : ℝ) ((Tensor.mean (Tensor.map (fun x => x ^ (2 : ℕ)) x)) - ((Tensor.mean x) ^ (2 : ℕ)))) + eps))))) : Tensor [n]) := by
   noether_auto
 
 

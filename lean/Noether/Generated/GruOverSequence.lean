@@ -17,6 +17,33 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
+
+@[noether_simp] noncomputable def gru_over_sequence_state_stays_in_unit_box_body {m n : ℕ} (x0 : Tensor [m, (3 * n)]) (x1 : Tensor [(3 * n)]) (x2 : Tensor [n, (3 * n)]) (x3 : Tensor [n]) (x4 : Tensor [m]) : Tensor [n] :=
+  let t0 : Tensor [(3 * n), m] := (Tensor.transpose x0)
+  let t1 : Tensor [(3 * n)] := (Tensor.matvec t0 x4)
+  let t2 : Tensor [(3 * n)] := (t1 + x1)
+  let t3 : Tensor [(3 * n), n] := (Tensor.transpose x2)
+  let t4 : Tensor [(3 * n)] := (Tensor.matvec t3 x3)
+  let t5 : Tensor [n] := (Tensor.slice t2 0 (m := n))
+  let t6 : Tensor [n] := (Tensor.slice t2 n (m := n))
+  let t7 : Tensor [n] := (Tensor.slice t2 (2 * n) (m := n))
+  let t8 : Tensor [n] := (Tensor.slice t4 0 (m := n))
+  let t9 : Tensor [n] := (Tensor.slice t4 n (m := n))
+  let t10 : Tensor [n] := (Tensor.slice t4 (2 * n) (m := n))
+  let t11 : Tensor [n] := (t5 + t8)
+  let t12 : Tensor [n] := (Tensor.map Noether.sigmoid t11)
+  let t13 : Tensor [n] := (t6 + t9)
+  let t14 : Tensor [n] := (Tensor.map Noether.sigmoid t13)
+  let t15 : Tensor [n] := (t12 * t10)
+  let t16 : Tensor [n] := (t7 + t15)
+  let t17 : Tensor [n] := (Tensor.map Real.tanh t16)
+  let t18 : Tensor [n] := ((Tensor.replicate (1 : ℝ)) - t14)
+  let t19 : Tensor [n] := (t18 * t17)
+  let t20 : Tensor [n] := (t14 * x3)
+  let t21 : Tensor [n] := (t19 + t20)
+  t21
 
 
 end Noether.Generated

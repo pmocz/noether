@@ -17,6 +17,32 @@ namespace Noether.Generated
 -- `noether_split` case-splits piecewise goals, and a limiter's symmetries split both sides:
 -- five times Lean's default budget.
 set_option maxHeartbeats 1000000
+-- A whole stage of a 2-D solver, written out, nests deeper than Lean's default depth allows.
+set_option maxRecDepth 8000
+
+@[noether_simp] noncomputable def softmax_sums_to_one_custom_jvp_call {n : ℕ} (x : Tensor [(n + 1)]) : Tensor [(n + 1)] :=
+  let t0 : ℝ := (Tensor.maximum x)
+  let t1 : Tensor [(n + 1)] := (x - (Tensor.replicate t0))
+  let t2 : Tensor [(n + 1)] := (Tensor.map Real.exp t1)
+  let t3 : ℝ := (Tensor.sum t2)
+  let t4 : Tensor [(n + 1)] := (t2 / (Tensor.replicate t3))
+  t4
+
+@[noether_simp] noncomputable def softmax_entries_in_unit_interval_custom_jvp_call {n : ℕ} (x : Tensor [(n + 1)]) : Tensor [(n + 1)] :=
+  let t0 : ℝ := (Tensor.maximum x)
+  let t1 : Tensor [(n + 1)] := (x - (Tensor.replicate t0))
+  let t2 : Tensor [(n + 1)] := (Tensor.map Real.exp t1)
+  let t3 : ℝ := (Tensor.sum t2)
+  let t4 : Tensor [(n + 1)] := (t2 / (Tensor.replicate t3))
+  t4
+
+@[noether_simp] noncomputable def softmax_shift_invariant_custom_jvp_call {n : ℕ} (x : Tensor [(n + 1)]) : Tensor [(n + 1)] :=
+  let t0 : ℝ := (Tensor.maximum x)
+  let t1 : Tensor [(n + 1)] := (x - (Tensor.replicate t0))
+  let t2 : Tensor [(n + 1)] := (Tensor.map Real.exp t1)
+  let t3 : ℝ := (Tensor.sum t2)
+  let t4 : Tensor [(n + 1)] := (t2 / (Tensor.replicate t3))
+  t4
 
 
 end Noether.Generated

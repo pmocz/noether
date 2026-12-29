@@ -84,6 +84,8 @@ _BOX = {"lo": Real[()], "hi": Real[()]}
     Custom(build=plain_ema_after_warmup, name="plain_ema_after_warmup", extra_args=_BOX),
     Custom(build=warmup_is_running_mean, name="warmup_is_running_mean", extra_args=_BOX),
     shapes={"avg": "n", "param": "n", "decay": (), "count": Int[()]},
+    # An input that meets the hypotheses: the search would not land on this count.
+    witness={"count": WARMUP - 1, "decay": 0.5, "n": 2},
 )
 def ema_warmup_update(avg, param, decay, count):
     return _update(avg, param, decay, count, warmup_steps=WARMUP)
