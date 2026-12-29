@@ -319,6 +319,10 @@ class Func:
 #: ``clip``).
 KERNEL_PREFIX = "noether_kernel__"
 
+#: Marks the name of a ``noether.definition``: a function that stays a Lean definition of its own
+#: even when it returns several arrays.
+DEFINITION_PREFIX = "noether_definition__"
+
 
 def walk(e: Expr):
     """Yield every node in an expression tree, parents first."""

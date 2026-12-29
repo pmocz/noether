@@ -62,6 +62,9 @@ class Result:
     symbolic: bool = False
     dim_vars: tuple[str, ...] = ()
     side_conditions: tuple[str, ...] = ()
+    #: Stated with ``total=True`` about a kernel that divides or takes roots: the domain
+    #: conditions that would be hypotheses are not written down.
+    unstated_domain: bool = False
     statement: str = ""
     lean_file: str | None = None
     #: Whether an input satisfying every hypothesis was found: ``None`` when there are no
@@ -103,6 +106,7 @@ class Ledger:
     #: What proofs rest on beyond the standard axioms, with the theorems that do.
     extra_axioms: dict[str, list[str]] = field(default_factory=dict)
     unread_axioms: list[str] = field(default_factory=list)
+    unstated_domain: list[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -119,6 +123,13 @@ class Ledger:
         if self.side_conditions:
             lines.append("  assumed     domain conditions hoisted into hypotheses:")
             lines += [f"                {s}" for s in self.side_conditions]
+        if self.unstated_domain:
+            lines.append(
+                "  TOTAL       stated with Lean's x / 0 = 0 and no domain conditions (total=True); "
+                "they\n              say nothing of JAX's result where a divisor is zero or a root "
+                "negative:"
+            )
+            lines += [f"                {s}" for s in self.unstated_domain]
         if self.admitted:
             lines.append("  ADMITTED    accepted without proof:")
             lines += [f"                {s}" for s in self.admitted]
@@ -184,6 +195,8 @@ def ledger_from(results: Sequence[Result]) -> Ledger:
             labels = led.extra_axioms.setdefault(describe(axiom), [])
             if label not in labels:
                 labels.append(label)
+        if r.unstated_domain and r.status.ok:
+            led.unstated_domain.append(label)
         for sc in r.side_conditions:
             entry = f"{r.kernel}: {sc}"
             if entry not in led.side_conditions:
@@ -218,6 +231,11 @@ def render(results: Sequence[Result], *, verbose: bool = False) -> str:
                     lines.append(f"      | {sl}")
         for note in dict.fromkeys(n for r in group for n in r.idioms):
             lines.append(f"  note: {note}")
+        if any(r.unstated_domain for r in group):
+            lines.append(
+                "  note: total=True: no hypothesis per division or root, so the claim says nothing "
+                "of JAX's result where one is out of its domain"
+            )
         extra = dict.fromkeys(r.property_name for r in group if r.status.ok and r.axioms)
         if extra:
             lines.append(

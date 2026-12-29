@@ -583,6 +583,13 @@ Each condition is listed in the ledger: a theorem with an unnoticed `≠ 0` hypo
 way to fool yourself. There is no option to adopt Lean's convention silently, or to emit the
 condition as an obligation of its own.
 
+`Equivalent(to=ref, total=True)` adopts it openly. One hypothesis per division, with every call
+written out, made the statement for a fused 2-D Euler step 5 MB long, and one for eight steps
+could not be written at all. With `total=True` both sides stay calls to their definitions and no
+condition is stated. An equality that holds without the hypotheses is the stronger theorem in Lean,
+but it says nothing about JAX's result where a divisor is zero, and no longer names the places. The
+report and the ledger (`TOTAL`) say so for each such theorem.
+
 Hypotheses that contradict each other make a theorem true of nothing. `noether/witness.py`
 searches for an input that satisfies all of them, and a proof with none found is reported as `?`,
 possibly vacuous. `witness=` supplies one when the search misses it. A witness is checked in

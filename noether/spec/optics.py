@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from ..ir.shapes import from_jax_shape
 from ..typing import ArraySpec, SpecTree, flat_avals, unflatten_dynamic
 from . import prop as P
 from .properties import Property
-from .trace import Obligation, opaque
+from .trace import Obligation, definition, opaque
 
 
 def _eq_values(a: Any, b: Any) -> P.Prop:
@@ -202,10 +203,16 @@ class Equivalent(Property):
     Prove physics theorems (``Conserves``, ``Equivariant``, ``Preserves``, ...) once on a
     clean reference kernel ``to``, then prove a fused, tiled, or rewritten kernel is
     ``Equivalent(to=ref)`` so every theorem transfers via ``Noether.transfer_*``.
+
+    ``total=True`` states it for the whole of a large kernel: both sides stay calls to their
+    definitions, and the theorem has no hypothesis per division or square root. Those operations
+    are total in Lean, so that is the stronger theorem. It still says nothing about what JAX
+    computes at an input where one of them divides by zero.
     """
 
     to: Callable | None = None
     key: str = "equivalent"
+    total: bool = False
 
     def describe(self) -> str:
         rname = getattr(self.to, "__name__", "ref")
@@ -224,19 +231,21 @@ class Equivalent(Property):
         name = f"{fn.__name__}_equivalent_{rname}"
 
         def build(**kw):
+            if self.total:
+                args = [kw[k] for k in specs]
+                return [], _eq_values(definition(fn)(*args), definition(ref_impl)(*args))
             lhs = self._apply(fn, specs, kw)
             rhs = opaque(ref_impl)(*[kw[k] for k in specs])
             return [], _eq_values(lhs, rhs)
 
-        return [
-            self._obligation(
-                name,
-                build,
-                specs,
-                source,
-                note="graph-rewrite equivalence (transfers properties via Noether.transfer_*)",
-            )
-        ]
+        ob = self._obligation(
+            name,
+            build,
+            specs,
+            source,
+            note="graph-rewrite equivalence (transfers properties via Noether.transfer_*)",
+        )
+        return [dataclasses.replace(ob, total=True) if self.total else ob]
 
 
 # ---------------------------------------------------------------------------

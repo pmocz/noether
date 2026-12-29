@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from .core import Expr, Prim, Scan, Var, While, free_vars, subst, walk
+from .core import Call, Expr, Func, Prim, Scan, Var, While, free_vars, subst, walk
 from .inline import inline
 from .registry import Guard, lookup
 
@@ -50,6 +50,30 @@ def sites(root: Expr) -> list[Site]:
     for site in _sites(root, [0]):
         out.setdefault(site.key, site)
     return list(out.values())
+
+
+def is_guarded(func: Func) -> bool:
+    """Whether ``func``, or a function it calls, applies a partial operation to reach its result.
+
+    The same as asking for one of ``sites``, without writing every call out: a solver that
+    applies one step eight times has a body exponentially longer than its code.
+    """
+    values = {b.var.name: b.value for b in func.body}
+    todo, seen = [func.result], set()
+    while todo:
+        for node in walk(todo.pop()):
+            if isinstance(node, Var) and node.name in values and node.name not in seen:
+                seen.add(node.name)
+                todo.append(values[node.name])
+            elif isinstance(node, Prim) and lookup(node.op).guards:
+                return True
+            elif isinstance(node, Call) and is_guarded(node.func):
+                return True
+            elif isinstance(node, Scan) and is_guarded(node.body):
+                return True
+            elif isinstance(node, While) and (is_guarded(node.cond) or is_guarded(node.body)):
+                return True
+    return False
 
 
 def _sites(root: Expr, fresh: list[int]) -> Iterator[Site]:

@@ -325,6 +325,8 @@ def _leaves(p: Prop) -> Iterator[Any]:
 def _guards(obligation: Obligation) -> list[Site]:
     """The partial operations whose ``hdom`` hypotheses the theorem carries: the same sites
     ``collect_side_conditions`` states, scan bodies included."""
+    if obligation.total:
+        return []
     return sites(inline(obligation.func, expand_calls=True))
 
 

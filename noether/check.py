@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING
 from .errors import NoetherError
 from .ir.core import Func
 from .ir.from_jaxpr import _lean_name
-from .ir.guards import sites
-from .ir.inline import inline
+from .ir.guards import is_guarded
 from .lean import axioms
 from .lean.cache import CacheKey, ProofCache, hash_text
 from .lean.driver import LeanDriver
@@ -240,7 +239,7 @@ class Checker:
             name=func.name,
             signature=_shape_free(func),
             head=emit_def(func).split("\n", 1)[0],
-            guarded=next(iter(sites(inline(func, expand_calls=True))), None) is not None,
+            guarded=is_guarded(func),
             proved=tuple(proved),
         )
 
@@ -673,6 +672,7 @@ class Checker:
             symbolic=o.is_symbolic,
             dim_vars=o.dim_vars,
             side_conditions=tuple(sc.description for sc in thm.side_conditions),
+            unstated_domain=o.total and is_guarded(o.func),
             statement=thm.statement,
             lean_file=str(self.project.generated_file(module)),
             witnessed=found.found,

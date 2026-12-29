@@ -22,6 +22,7 @@ from . import idiom
 from .core import (
     BOOL,
     INT,
+    DEFINITION_PREFIX,
     KERNEL_PREFIX,
     REAL,
     Binding,
@@ -622,6 +623,13 @@ def _lower_identity(ctx, eqn, args):
     return args[0]
 
 
+@handler("optimization_barrier")
+def _lower_optimization_barrier(ctx, eqn, args):
+    """``lax.optimization_barrier`` returns its operands. It only tells XLA to compute them once
+    and not to fuse them into, and so recompute them in, each of their uses."""
+    return args[0] if len(eqn.outvars) == 1 else list(args)
+
+
 # --------------------------------------------------------------------------
 # Structural
 # --------------------------------------------------------------------------
@@ -1219,11 +1227,12 @@ def _lower_call(ctx, eqn, args):
     # `pjit` carries the Python function's name; using it directly means every
     # property of `fv_step` refers to the *same* Lean `def fv_step`, which is
     # what makes generated statements readable and lemmas reusable.
-    # A call with several results is inlined: a tuple-valued Lean def has no emitter, and
-    # `jax.jvp` makes them of ordinary helpers (`jnp.where`'s returns value and tangent).
+    # A call with several results is inlined, since `jax.jvp` makes them of ordinary helpers
+    # (`jnp.where`'s returns value and tangent), unless the user asked for a definition.
     if len(eqn.outvars) == 0:
         return []
-    if len(eqn.outvars) != 1:
+    defined = (eqn.params.get("name") or "").startswith(DEFINITION_PREFIX)
+    if len(eqn.outvars) != 1 and not defined:
         env: dict[Any, Expr] = {}
         for i, (cv, cval) in enumerate(zip(inner.jaxpr.constvars, inner.consts)):
             env[cv] = Const(f"{ctx.name}_k{len(ctx.bindings)}_{i}", np.asarray(cval), type_of(cv.aval))
@@ -1233,6 +1242,8 @@ def _lower_call(ctx, eqn, args):
         return [read(o) for o in inner.jaxpr.outvars]
 
     name = eqn.params.get("name")
+    if defined:
+        name = name[len(DEFINITION_PREFIX) :]
     kernel = None
     if name and name.startswith(KERNEL_PREFIX):
         kernel = name = name[len(KERNEL_PREFIX) :]
@@ -1247,9 +1258,9 @@ def _lower_call(ctx, eqn, args):
     ctx.subfuncs.extend(sub.subfuncs)
     if len(eqn.outvars) == 1:
         return Call(sub, tuple(args), sub.result.ty)
-    call = Call(sub, tuple(args), Type("tuple", ()))
-    v = ctx.bind(call, "call")
-    return [Proj(v, i, erased_type_of(ov.aval)) for i, ov in enumerate(eqn.outvars)]
+    v = ctx.bind(Call(sub, tuple(args), sub.result.ty), "call")
+    arity = len(eqn.outvars)
+    return [Proj(v, i, erased_type_of(ov.aval), arity) for i, ov in enumerate(eqn.outvars)]
 
 
 #: name -> {signature: name used}. One Python helper called at two shapes (`jnp.var` of an

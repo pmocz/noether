@@ -256,7 +256,7 @@ def build_theorem(
         return _build_float_theorem(obligation)
     func = obligation.func
     _check_derivatives(obligation)
-    side = collect_side_conditions(obligation)
+    side = () if obligation.total else collect_side_conditions(obligation)
 
     concl = obligation.conclusion
     parts = [_accuracy_binders(concl) if isinstance(concl, Accuracy) else binders(func)]

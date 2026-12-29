@@ -255,6 +255,10 @@ forward derivative comes from it and the reverse one from the decorated kernel, 
 `Equivalent(to=ref)` proves a fused, tiled or hand-optimised kernel equal to a clean reference.
 Prove the physics once on the reference; `Noether.transfer_conserves`, `transfer_equivariant` and
 `transfer_preserves` carry each theorem to every kernel proved equivalent to it.
+For a kernel the size of a whole solver, decorate its helpers with `noether.definition`, which keeps
+each one a Lean definition even if it returns several arrays, and pass `total=True`, which states no
+hypothesis per division; the ledger lists the theorems stated that way. `examples/fused_euler/` proves
+a fused 2-D Euler step, and blocks of eight steps, equal to the original solver.
 
 `Stage(fn, state="u", params=("dt", ...))` separates a step's flowing state from its read-only
 parameters. `strang(A, B)` builds `A(dt/2) ∘ B(dt) ∘ A(dt/2)`, and `strang5(R, K, D)` the
@@ -597,6 +601,7 @@ examples/           finite volume (1D, a periodic 2D grid with constrained trans
                     rewrites, Strang splitting), multiphysics/ (implicit radiation-hydrodynamics
                     with an unconverged solver, and a certified neural flux limiter),
                     barnes_hut/ (exact gravity keeps a galaxy at rest; the tree shortcut does not),
+                    fused_euler/ (a 2-D Euler step 13 times faster, and proved the same solver),
                     turbulence/ (a neural subgrid closure that is stable for all weights)
 ```
 

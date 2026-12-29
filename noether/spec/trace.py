@@ -21,7 +21,7 @@ from typing import Any
 import jax
 
 from ..errors import SpecError
-from ..ir.core import KERNEL_PREFIX, Expr, Func, Tup
+from ..ir.core import DEFINITION_PREFIX, KERNEL_PREFIX, Expr, Func, Tup
 from ..ir.from_jaxpr import lower_closed_jaxpr
 from ..ir.inline import inline
 from ..typing import ArraySpec, SpecTree, flat_avals, flatten_specs, unflatten_dynamic
@@ -64,6 +64,9 @@ class Obligation:
     #: For a ``"mirror"`` claim: each reflected field of the kernel with whether it keeps its
     #: sign, as ``((name, keeps_sign), ...)``. The kernel's results reflect like its fields.
     symmetry: tuple[tuple[str, bool], ...] = ()
+    #: State the claim without domain hypotheses. Division and square root are total in Lean, so
+    #: an equality proved without them is the stronger theorem.
+    total: bool = False
 
     @property
     def dim_vars(self) -> tuple[str, ...]:
@@ -111,6 +114,28 @@ def kernel_call(fn: Callable) -> Callable:
 
     call.__name__ = KERNEL_PREFIX + fn.__name__
     return jax.jit(call)
+
+
+def definition(fn: Callable) -> Callable:
+    """Keep ``fn`` one Lean definition, called by name, wherever a kernel uses it.
+
+    ``jax.jit`` does that for a function that returns one array. A function that returns several
+    is otherwise inlined into its caller, and a solver that steps its four fields eight times
+    then has a statement too long to read or to check. ``fn`` runs as ``jax.jit(fn)`` does.
+    """
+
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    call.__name__ = DEFINITION_PREFIX + fn.__name__
+    jitted = jax.jit(call)
+
+    @functools.wraps(fn)
+    def named(*args, **kwargs):
+        return jitted(*args, **kwargs)
+
+    return named
 
 
 def opaque(fn: Callable) -> Callable:

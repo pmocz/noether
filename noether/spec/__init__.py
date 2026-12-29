@@ -64,7 +64,7 @@ from .structure import (
     Reversible,
     RoundTrip,
 )
-from .trace import Obligation, build_obligation, opaque
+from .trace import Obligation, build_obligation, definition, opaque
 
 __all__ = [
     "Accurate",
@@ -119,6 +119,7 @@ __all__ = [
     "ne",
     "nonneg",
     "not_",
+    "definition",
     "opaque",
     "or_",
     "positive",
