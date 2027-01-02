@@ -90,6 +90,14 @@ def test_a_number_never_takes_a_name_another_claim_asked_for():
     assert names == ["spread_same", "spread_same_3", "spread_same_2"]
 
 
+def test_a_claim_named_in_words_gets_a_lean_identifier():
+    def claim(name):
+        return nth.Custom(name=name, build=lambda f, X: nth.eq(f(X), f(X)))
+
+    names = _names(claim("4x time doubles SNR"), claim("4x time-doubles SNR"))
+    assert names == ["spread_4x_time_doubles_SNR", "spread_4x_time_doubles_SNR_2"]
+
+
 def test_a_cached_pass_does_not_count_for_a_false_claim_of_the_same_kind(tmp_path: Path):
     times_two = "(2 : ℝ)"
     assert _check(tmp_path, _kernel(_invariant(shifted)), times_two) == {

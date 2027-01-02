@@ -22,7 +22,7 @@ import jax
 
 from ..errors import SpecError
 from ..ir.core import DEFINITION_PREFIX, KERNEL_PREFIX, Expr, Func, Tup
-from ..ir.from_jaxpr import lower_closed_jaxpr
+from ..ir.from_jaxpr import _lean_name, lower_closed_jaxpr
 from ..ir.inline import inline
 from ..typing import ArraySpec, SpecTree, flat_avals, flatten_specs, unflatten_dynamic
 from .prop import (
@@ -182,6 +182,8 @@ def build_obligation(
     source: str | None = None,
     note: str = "",
 ) -> Obligation:
+    # `Custom(name="4x time doubles SNR")` reads well in a report; Lean needs an identifier.
+    name = _lean_name(name)
     specs = dict(specs)
     flat = flatten_specs(specs)
     counter = itertools.count()
