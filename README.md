@@ -349,7 +349,8 @@ than blurring the two.
 Inside `Custom`, `noether.has_deriv(value, "t", d)` states that `value`, as a function of the
 rank-0 parameter `t`, has derivative `d` there: Lean's `HasDerivAt (fun t => value) d t`, the
 other parameters held fixed. `noether_deriv` proves it by the chain rule, one operation at a
-time, taking each division's, logarithm's and power's side condition and each `max`, `min` or
+time (sines, cosines and powers with a varying exponent included), taking each division's,
+logarithm's and power's side condition and each `max`, `min` or
 `where` switch's strict side from the hypotheses. `d` may itself come from `jax.jvp`, which
 makes a Maxwell relation statable: see `examples/thermo/ideal_gas.py`. `noether.exact(5, 3)` is
 the exact rational 5/3 in a proposition, which no float literal is.
