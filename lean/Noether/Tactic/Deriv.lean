@@ -1,6 +1,7 @@
 import Mathlib.Analysis.SpecialFunctions.Pow.Deriv
 import Mathlib.Analysis.SpecialFunctions.Log.Deriv
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
+import Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Linarith
@@ -116,14 +117,17 @@ elab "noether_deriv_step" : tactic => do
     | some ``HDiv.hDiv => run (← `(tactic| apply HasDerivAt.fun_div))
     | some ``Neg.neg => run (← `(tactic| apply HasDerivAt.fun_neg))
     | some ``Real.exp => run (← `(tactic| apply HasDerivAt.exp))
+    | some ``Real.sin => run (← `(tactic| apply HasDerivAt.sin))
+    | some ``Real.cos => run (← `(tactic| apply HasDerivAt.cos))
     | some ``Real.log => run (← `(tactic| apply HasDerivAt.log))
     | some ``Real.sqrt => run (← `(tactic| apply HasDerivAt.sqrt))
     | some ``HPow.hPow =>
       let pargs := body.getAppArgs
-      if pargs[5]!.hasLooseBVars then
-        throwError "noether_deriv_step: a power whose exponent varies"
       if pargs[1]!.isConstOf ``Nat then
         run (← `(tactic| apply HasDerivAt.fun_pow))
+      else if pargs[5]!.hasLooseBVars then
+        -- `f ^ g` with `g` varying needs `0 < f` at the point, which the kernel's domain gives
+        run (← `(tactic| apply HasDerivAt.rpow))
       else
         run (← `(tactic| apply HasDerivAt.rpow_const))
     | some ``Max.max => run (← `(tactic|
@@ -167,6 +171,10 @@ macro "noether_deriv_close" : tactic =>
        | (field_simp; ring1; done)
        | (norm_num; done)
        | (field_simp; ring_nf; done)
+       -- `((x - a) / b) ^ 2` in the kernel against `(x - a) ^ 2 / b ^ 2` in the claim
+       | (simp only [div_pow, neg_div, neg_neg] at *
+          field_simp
+          ring_nf; done)
        -- a logistic written as `1 / (1 + exp (-x))` against one built as `exp x / (1 + exp x)`
        | (simp only [Noether.sigmoid, Real.exp_neg]
           field_simp
